@@ -1,6 +1,3 @@
-using System.IO;
-using System.Globalization;
-using System.Speech.Recognition;
 using System.Speech.Synthesis;
 
 namespace VoiceAssistant.Services;
@@ -15,23 +12,6 @@ public sealed class WindowsSpeechService
             .Where(voice => voice.Enabled)
             .Select(voice => voice.VoiceInfo.Name)
             .ToArray();
-    }
-
-    public string Transcribe(byte[] waveAudio)
-    {
-        var recognizer = GetEnglishRecognizer();
-        using var speechRecognition = new SpeechRecognitionEngine(recognizer);
-        using var audio = new MemoryStream(waveAudio);
-        speechRecognition.LoadGrammar(new DictationGrammar());
-        speechRecognition.SetInputToWaveStream(audio);
-
-        var result = speechRecognition.Recognize();
-        if (string.IsNullOrWhiteSpace(result?.Text))
-        {
-            throw new InvalidOperationException("I couldn't recognize any speech. Check your microphone and try again.");
-        }
-
-        return result.Text.Trim();
     }
 
     public async Task SpeakAsync(string text, string? voiceName, CancellationToken cancellationToken)
@@ -91,30 +71,5 @@ public sealed class WindowsSpeechService
         {
             synthesizer.SpeakCompleted -= speakCompleted;
         }
-    }
-
-    public static bool HasEnglishRecognizer(out string message)
-    {
-        try
-        {
-            _ = GetEnglishRecognizer();
-            message = string.Empty;
-            return true;
-        }
-        catch (InvalidOperationException exception)
-        {
-            message = exception.Message;
-            return false;
-        }
-    }
-
-    private static RecognizerInfo GetEnglishRecognizer()
-    {
-        var recognizers = SpeechRecognitionEngine.InstalledRecognizers();
-        var recognizer = recognizers.FirstOrDefault(info => info.Culture.Name.Equals("en-US", StringComparison.OrdinalIgnoreCase))
-                         ?? recognizers.FirstOrDefault(info => info.Culture.TwoLetterISOLanguageName.Equals("en", StringComparison.OrdinalIgnoreCase));
-
-        return recognizer ?? throw new InvalidOperationException(
-            "Windows does not have an English speech recognizer installed. Add English speech recognition in Windows Settings > Time & language > Speech, then restart the app.");
     }
 }

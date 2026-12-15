@@ -65,7 +65,8 @@ public sealed class WhisperSpeechService
     {
         if (!IsModelAvailable)
         {
-            throw new InvalidOperationException("Download the Whisper base.en model before choosing Whisper transcription.");
+            throw new InvalidOperationException(
+                "The Whisper base.en model is unavailable. Restart the app while connected to the internet to download it.");
         }
 
         using var whisperFactory = WhisperFactory.FromPath(ModelPath);

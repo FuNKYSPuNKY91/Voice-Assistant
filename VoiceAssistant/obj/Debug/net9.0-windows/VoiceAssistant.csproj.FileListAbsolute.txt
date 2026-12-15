@@ -48,4 +48,5 @@ C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-win
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\Whisper.net.dll
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\runtimes\browser\lib\net8.0\System.Text.Encodings.Web.dll
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\runtimes\win\lib\net9.0\System.Text.Encodings.Web.dll
+C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\obj\Debug\net9.0-windows\VoiceAssistant.sourcelink.json
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\VoiceAssistant.runtimeconfig.dev.json

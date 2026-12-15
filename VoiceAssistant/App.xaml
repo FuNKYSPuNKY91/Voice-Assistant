@@ -3,28 +3,33 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-        <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
         <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#171A21" />
-        <SolidColorBrush x:Key="SurfaceBrush" Color="#20242D" />
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#2A2A2A" />
         <SolidColorBrush x:Key="PrimaryTextBrush" Color="#EDF0F6" />
         <SolidColorBrush x:Key="SecondaryTextBrush" Color="#ADB6C5" />
         <SolidColorBrush x:Key="ControlBorderBrush" Color="#3B4351" />
-        <SolidColorBrush x:Key="ControlBackgroundBrush" Color="#292F3A" />
+        <SolidColorBrush x:Key="ControlBackgroundBrush" Color="#222222" />
         <SolidColorBrush x:Key="ControlForegroundBrush" Color="#F3F4F6" />
-        <SolidColorBrush x:Key="ConversationEntryBrush" Color="#292F3A" />
+        <SolidColorBrush x:Key="ConversationEntryBrush" Color="#303030" />
         <SolidColorBrush x:Key="DropDownBackgroundBrush" Color="#808080" />
         <SolidColorBrush x:Key="DropDownForegroundBrush" Color="#000000" />
         <SolidColorBrush x:Key="DropDownHighlightBrush" Color="#00FF00" />
-        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#969696" />
-        <SolidColorBrush x:Key="ButtonPressedBrush" Color="#707070" />
-        <SolidColorBrush x:Key="DisabledControlBackgroundBrush" Color="#696969" />
-        <SolidColorBrush x:Key="DisabledControlForegroundBrush" Color="#3A3A3A" />
+        <SolidColorBrush x:Key="DropDownHoverBrush" Color="#B7D7C2" />
+        <SolidColorBrush x:Key="ReplyPlayBrush" Color="#00E676" />
+        <SolidColorBrush x:Key="StopPlaybackBrush" Color="#F44336" />
+        <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#363636" />
+        <SolidColorBrush x:Key="ButtonForegroundBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#464646" />
+        <SolidColorBrush x:Key="ButtonPressedBrush" Color="#292929" />
+        <SolidColorBrush x:Key="DisabledControlBackgroundBrush" Color="#454545" />
+        <SolidColorBrush x:Key="DisabledControlForegroundBrush" Color="#C4C9D1" />
         <Style TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Padding" Value="14,8" />
             <Setter Property="Margin" Value="4,0" />
             <Setter Property="MinHeight" Value="36" />
-            <Setter Property="Background" Value="{StaticResource DropDownBackgroundBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource DropDownForegroundBrush}" />
+            <Setter Property="Background" Value="{StaticResource ButtonBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource ButtonForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -49,10 +54,6 @@
                                 <Setter TargetName="ButtonBorder" Property="Background"
                                         Value="{StaticResource ButtonPressedBrush}" />
                             </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush"
-                                        Value="{StaticResource AccentBrush}" />
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="ButtonBorder" Property="Background"
                                         Value="{StaticResource DisabledControlBackgroundBrush}" />
@@ -63,7 +64,38 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="TransparentIconButtonStyle" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource ButtonForegroundBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="IconButtonBorder" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="IconButtonBorder" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="ComboBox">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Background" Value="{StaticResource DropDownBackgroundBrush}" />
             <Setter Property="Foreground" Value="{StaticResource DropDownForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
@@ -134,10 +166,6 @@
                                 <Setter TargetName="ComboBoxBorder" Property="Background"
                                         Value="{StaticResource ButtonHoverBrush}" />
                             </Trigger>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="ComboBoxBorder" Property="BorderBrush"
-                                        Value="{StaticResource AccentBrush}" />
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="ComboBoxBorder" Property="Background"
                                         Value="{StaticResource DisabledControlBackgroundBrush}" />
@@ -149,6 +177,7 @@
             </Setter>
         </Style>
         <Style TargetType="ComboBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Background" Value="{StaticResource DropDownBackgroundBrush}" />
             <Setter Property="Foreground" Value="{StaticResource DropDownForegroundBrush}" />
             <Setter Property="Padding" Value="6,4" />
@@ -164,7 +193,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
                                 <Setter TargetName="ItemBorder" Property="Background"
-                                        Value="{StaticResource DropDownHighlightBrush}" />
+                                        Value="{StaticResource DropDownHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="ItemBorder" Property="Background"
@@ -176,11 +205,13 @@
             </Setter>
         </Style>
         <Style TargetType="ListBox">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Background" Value="{StaticResource DropDownBackgroundBrush}" />
             <Setter Property="Foreground" Value="{StaticResource DropDownForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
         </Style>
         <Style TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Background" Value="{StaticResource DropDownBackgroundBrush}" />
             <Setter Property="Foreground" Value="{StaticResource DropDownForegroundBrush}" />
             <Setter Property="Padding" Value="6,4" />
@@ -205,10 +236,37 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        </Style>
         <Style TargetType="TextBox">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource ControlForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CaretBrush" Value="{StaticResource DropDownHighlightBrush}" />
+            <Setter Property="SelectionBrush" Value="{StaticResource DropDownHighlightBrush}" />
+            <Setter Property="SelectionTextBrush" Value="#000000" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="TextBoxBorder" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="TextBoxBorder" Property="BorderBrush"
+                                        Value="{StaticResource DropDownHighlightBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Application.Resources>
 </Application>

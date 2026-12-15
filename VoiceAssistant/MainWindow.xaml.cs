@@ -1,10 +1,8 @@
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using NAudio.Wave;
 using VoiceAssistant.Models;
 using VoiceAssistant.Services;
 
@@ -20,9 +18,6 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ConversationEntry> _conversationEntries = [];
     private readonly CancellationTokenSource _windowCancellation = new();
     private CancellationTokenSource? _speechCancellation;
-    private byte[]? _recordedAudio;
-    private WaveOutEvent? _previewPlayer;
-    private WaveFileReader? _previewReader;
     private bool _isBusy;
     private bool _isRefreshingModels;
 
@@ -30,22 +25,18 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         ConversationItems.ItemsSource = _conversationEntries;
-        TranscriptionSelector.ItemsSource = new[] { "Windows speech recognition", "Whisper (local)" };
-        TranscriptionSelector.SelectedIndex = 0;
         _microphoneCapture.InputLevelChanged += MicrophoneCapture_InputLevelChanged;
         RefreshMicrophones();
         RefreshVoices();
         ThemeToggle.IsChecked = true;
         UpdateModelControls();
-        UpdateTranscriptionControls();
-        UpdateRecordingPreviewControls();
+        UpdateRecordingButtonState();
         Loaded += MainWindow_Loaded;
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _speechCancellation?.Cancel();
-        StopPreviewPlayback();
         _microphoneCapture.InputLevelChanged -= MicrophoneCapture_InputLevelChanged;
         _windowCancellation.Cancel();
         _windowCancellation.Dispose();
@@ -56,7 +47,11 @@ public partial class MainWindow : Window
 
     private void RefreshMicrophones_Click(object sender, RoutedEventArgs e) => RefreshMicrophones();
 
-    private async void MainWindow_Loaded(object sender, RoutedEventArgs e) => await RefreshModelsAsync();
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        await RefreshModelsAsync();
+        await EnsureWhisperModelAsync();
+    }
 
     private async void RefreshModels_Click(object sender, RoutedEventArgs e) => await RefreshModelsAsync();
 
@@ -141,13 +136,13 @@ public partial class MainWindow : Window
     {
         var isDark = ThemeToggle.IsChecked == true;
         SetThemeBrush("WindowBackgroundBrush", isDark ? Color.FromRgb(23, 26, 33) : Color.FromRgb(247, 248, 250));
-        SetThemeBrush("SurfaceBrush", isDark ? Color.FromRgb(32, 36, 45) : Colors.White);
+        SetThemeBrush("SurfaceBrush", isDark ? Color.FromRgb(42, 42, 42) : Color.FromRgb(250, 250, 250));
         SetThemeBrush("PrimaryTextBrush", isDark ? Color.FromRgb(237, 240, 246) : Color.FromRgb(23, 32, 46));
         SetThemeBrush("SecondaryTextBrush", isDark ? Color.FromRgb(173, 182, 197) : Color.FromRgb(91, 100, 114));
         SetThemeBrush("ControlBorderBrush", isDark ? Color.FromRgb(59, 67, 81) : Color.FromRgb(215, 220, 227));
-        SetThemeBrush("ControlBackgroundBrush", isDark ? Color.FromRgb(41, 47, 58) : Colors.White);
+        SetThemeBrush("ControlBackgroundBrush", isDark ? Color.FromRgb(34, 34, 34) : Color.FromRgb(242, 242, 242));
         SetThemeBrush("ControlForegroundBrush", isDark ? Color.FromRgb(243, 244, 246) : Color.FromRgb(23, 32, 46));
-        SetThemeBrush("ConversationEntryBrush", isDark ? Color.FromRgb(41, 47, 58) : Colors.White);
+        SetThemeBrush("ConversationEntryBrush", isDark ? Color.FromRgb(48, 48, 48) : Colors.White);
     }
 
     private static void SetThemeBrush(string key, Color color) =>
@@ -181,117 +176,36 @@ public partial class MainWindow : Window
         }));
     }
 
-    private void UpdateTranscriptionControls()
+    private async Task EnsureWhisperModelAsync()
     {
-        var canChangeTranscription = !_isBusy && !_microphoneCapture.IsRecording;
-        TranscriptionSelector.IsEnabled = canChangeTranscription;
-        DownloadWhisperModelButton.Content = _whisper.IsModelAvailable ? "Whisper model ready" : "Download Whisper model";
-        DownloadWhisperModelButton.IsEnabled = canChangeTranscription && !_whisper.IsModelAvailable;
-    }
-
-    private void UpdateRecordingPreviewControls()
-    {
-        var hasRecording = _recordedAudio is not null;
-        var canReview = hasRecording && !_isBusy && !_microphoneCapture.IsRecording;
-        PlayRecordingButton.IsEnabled = canReview;
-        DiscardRecordingButton.IsEnabled = canReview;
-        TranscribeRecordingButton.IsEnabled = canReview;
-    }
-
-    private void PlayRecording_Click(object sender, RoutedEventArgs e)
-    {
-        if (_previewPlayer is not null)
+        if (_whisper.IsModelAvailable)
         {
-            StopPreviewPlayback();
+            UpdateRecordingButtonState();
             return;
         }
 
-        if (_recordedAudio is null)
-        {
-            return;
-        }
-
-        try
-        {
-            _previewReader = new WaveFileReader(new MemoryStream(_recordedAudio, false));
-            _previewPlayer = new WaveOutEvent();
-            _previewPlayer.PlaybackStopped += PreviewPlaybackStopped;
-            _previewPlayer.Init(_previewReader);
-            PlayRecordingButton.Content = "Stop preview";
-            _previewPlayer.Play();
-        }
-        catch (Exception exception)
-        {
-            StopPreviewPlayback();
-            StatusText.Text = $"Couldn't play the recording preview: {exception.Message}";
-        }
-    }
-
-    private void PreviewPlaybackStopped(object? sender, StoppedEventArgs e)
-    {
-        _ = Dispatcher.BeginInvoke(new Action(() =>
-        {
-            if (ReferenceEquals(sender, _previewPlayer))
-            {
-                StopPreviewPlayback();
-            }
-        }));
-    }
-
-    private void StopPreviewPlayback()
-    {
-        var player = _previewPlayer;
-        _previewPlayer = null;
-        if (player is not null)
-        {
-            player.PlaybackStopped -= PreviewPlaybackStopped;
-            player.Stop();
-            player.Dispose();
-        }
-
-        _previewReader?.Dispose();
-        _previewReader = null;
-        PlayRecordingButton.Content = "Play preview";
-    }
-
-    private void DiscardRecording_Click(object sender, RoutedEventArgs e)
-    {
-        StopPreviewPlayback();
-        _recordedAudio = null;
-        UpdateRecordingPreviewControls();
-        StatusText.Text = "Recording discarded. Choose Start recording or type a message.";
-    }
-
-    private void TranscriptionSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        UpdateTranscriptionControls();
-    }
-
-    private async void DownloadWhisperModel_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isBusy || _microphoneCapture.IsRecording || _whisper.IsModelAvailable)
-        {
-            return;
-        }
-
-        SetBusyState(true);
-        StatusText.Text = "Downloading the Whisper English model (~148 MB)…";
+        StatusText.Text = "Downloading the Whisper English model (~148 MB)… Voice recording will be available when it finishes.";
+        UpdateRecordingButtonState();
         try
         {
             await Task.Run(() => _whisper.DownloadModelAsync(_windowCancellation.Token));
-            StatusText.Text = "Whisper model is ready. Record a clip and choose Whisper (local) to transcribe.";
+            if (!_windowCancellation.IsCancellationRequested)
+            {
+                StatusText.Text = ModelSelector.SelectedItem is string
+                    ? "Whisper model is ready. Select a microphone and channel to record."
+                    : "Whisper model is ready. Install an Ollama model before recording; typed chat remains available.";
+            }
         }
         catch (OperationCanceledException) when (_windowCancellation.IsCancellationRequested)
         {
         }
         catch (Exception exception)
         {
-            StatusText.Text = $"Couldn't download the Whisper model: {exception.Message}";
+            StatusText.Text = $"Couldn't download the Whisper model: {exception.Message} Restart the app when internet access is available to retry. Typed chat remains available.";
         }
         finally
         {
-            SetBusyState(false);
-            UpdateTranscriptionControls();
+            UpdateRecordingButtonState();
         }
     }
 
@@ -304,7 +218,7 @@ public partial class MainWindow : Window
             MicrophoneSelector.ItemsSource = devices;
             MicrophoneSelector.SelectedItem = devices.FirstOrDefault(device => device.DeviceNumber == selected?.DeviceNumber)
                                                ?? devices.FirstOrDefault();
-            StartRecordingButton.IsEnabled = devices.Count > 0;
+            UpdateRecordingButtonState();
             if (devices.Count == 0)
             {
                 StatusText.Text = "No microphone was found. Connect a microphone and choose Refresh, or type a message instead.";
@@ -313,7 +227,7 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             MicrophoneSelector.ItemsSource = Array.Empty<MicrophoneDevice>();
-            StartRecordingButton.IsEnabled = false;
+            UpdateRecordingButtonState();
             StatusText.Text = $"Couldn't list microphones: {exception.Message} You can still type a message.";
         }
     }
@@ -349,28 +263,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (IsWhisperSelected && !_whisper.IsModelAvailable)
+        if (!_whisper.IsModelAvailable)
         {
-            StatusText.Text = "Download the Whisper model with the button above before recording with Whisper.";
-            return;
-        }
-
-        if (!IsWhisperSelected && !WindowsSpeechService.HasEnglishRecognizer(out var recognizerMessage))
-        {
-            StatusText.Text = recognizerMessage;
+            StatusText.Text = "The Whisper model is downloading or unavailable. Check the download status and restart the app to retry.";
             return;
         }
 
         try
         {
-            StopPreviewPlayback();
-            _recordedAudio = null;
             AudioLevelBar.Value = 0;
             AudioLevelText.Text = "Mic level: 0%";
-            UpdateRecordingPreviewControls();
             _microphoneCapture.StartRecording(microphone.DeviceNumber, channel.ChannelNumber);
             SetRecordingState(true);
-            StatusText.Text = $"Recording from {microphone.Name}, input {channel.ChannelNumber}. Watch the level meter, then stop to preview.";
+            StatusText.Text = $"Recording from {microphone.Name}, input {channel.ChannelNumber}. Stop recording to transcribe and send.";
         }
         catch (Exception exception)
         {
@@ -385,47 +290,19 @@ public partial class MainWindow : Window
         {
             var audio = await _microphoneCapture.StopRecordingAsync();
             SetRecordingState(false);
-            _recordedAudio = audio;
             AudioLevelBar.Value = 0;
             AudioLevelText.Text = "Mic level: 0%";
-            UpdateRecordingPreviewControls();
-            StatusText.Text = "Recording ready. Play the preview, discard it, or choose Transcribe & send.";
-        }
-        catch (Exception exception)
-        {
-            SetRecordingState(false);
-            StatusText.Text = exception.Message;
-        }
-        finally
-        {
-            SetBusyState(false);
-        }
-    }
-
-    private async void TranscribeRecording_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isBusy || _recordedAudio is null)
-        {
-            return;
-        }
-
-        var audio = _recordedAudio;
-        var useWhisper = IsWhisperSelected;
-        SetBusyState(true);
-        StatusText.Text = useWhisper ? "Transcribing locally with Whisper…" : "Transcribing with Windows speech recognition…";
-        try
-        {
-            var recognizedText = await Task.Run(async () => useWhisper
-                ? await _whisper.TranscribeAsync(audio, _windowCancellation.Token)
-                : _speech.Transcribe(audio));
+            StatusText.Text = "Transcribing locally with Whisper…";
+            var recognizedText = await Task.Run(
+                () => _whisper.TranscribeAsync(audio, _windowCancellation.Token),
+                _windowCancellation.Token);
             MessageInput.Text = recognizedText;
-            _recordedAudio = null;
-            UpdateRecordingPreviewControls();
             await SendMessageAsync(recognizedText);
         }
         catch (Exception exception)
         {
-            StatusText.Text = exception.Message;
+            SetRecordingState(false);
+            StatusText.Text = $"Couldn't transcribe or send the recording: {exception.Message}";
         }
         finally
         {
@@ -558,10 +435,8 @@ public partial class MainWindow : Window
         MicrophoneSelector.IsEnabled = !isBusy && !_microphoneCapture.IsRecording;
         ChannelSelector.IsEnabled = !isBusy && !_microphoneCapture.IsRecording && MicrophoneSelector.SelectedItem is MicrophoneDevice;
         RefreshMicrophonesButton.IsEnabled = !isBusy && !_microphoneCapture.IsRecording;
-        StartRecordingButton.IsEnabled = !isBusy && (_microphoneCapture.IsRecording || MicrophoneSelector.Items.Count > 0);
+        UpdateRecordingButtonState();
         UpdateModelControls();
-        UpdateTranscriptionControls();
-        UpdateRecordingPreviewControls();
     }
 
     private void SetRecordingState(bool isRecording)
@@ -570,11 +445,8 @@ public partial class MainWindow : Window
         MicrophoneSelector.IsEnabled = !isRecording;
         ChannelSelector.IsEnabled = !isRecording && MicrophoneSelector.SelectedItem is MicrophoneDevice;
         RefreshMicrophonesButton.IsEnabled = !isRecording;
-        StartRecordingButton.Content = isRecording ? "Stop recording" : "Start recording";
-        StartRecordingButton.IsEnabled = !_isBusy && (isRecording || MicrophoneSelector.Items.Count > 0);
+        UpdateRecordingButtonState(isRecording);
         UpdateModelControls(isRecording);
-        UpdateTranscriptionControls();
-        UpdateRecordingPreviewControls();
         if (isRecording)
         {
             SendButton.IsEnabled = false;
@@ -582,7 +454,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool IsWhisperSelected => TranscriptionSelector.SelectedItem as string == "Whisper (local)";
+    private void UpdateRecordingButtonState(bool? isRecording = null)
+    {
+        var recording = isRecording ?? _microphoneCapture.IsRecording;
+        RecordingMicrophoneIcon.Fill = recording ? Brushes.Red : Brushes.White;
+        StartRecordingButton.ToolTip = recording ? "Stop recording" : "Start recording";
+        StartRecordingButton.IsEnabled = !_isBusy && (recording ||
+            (_whisper.IsModelAvailable && MicrophoneSelector.Items.Count > 0));
+    }
 
     private sealed record ConversationEntry(string Role, string Content, string SpeechText);
 }
