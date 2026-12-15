@@ -17,6 +17,8 @@
         <SolidColorBrush x:Key="DropDownHoverBrush" Color="#B7D7C2" />
         <SolidColorBrush x:Key="ReplyPlayBrush" Color="#00E676" />
         <SolidColorBrush x:Key="StopPlaybackBrush" Color="#F44336" />
+        <SolidColorBrush x:Key="VisualizerBrush" Color="#39FF14" />
+        <SolidColorBrush x:Key="VisualizerBackgroundBrush" Color="#101510" />
         <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#363636" />
         <SolidColorBrush x:Key="ButtonForegroundBrush" Color="#FFFFFF" />
         <SolidColorBrush x:Key="ButtonHoverBrush" Color="#464646" />

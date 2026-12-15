@@ -4,6 +4,9 @@ namespace VoiceAssistant.Services;
 
 public sealed class WindowsSpeechService
 {
+    public const string EngineName = "Microsoft";
+
+    public event Action? SpeechProgress;
     public IReadOnlyList<string> GetInstalledVoices(out string defaultVoiceName)
     {
         using var synthesizer = new SpeechSynthesizer();
@@ -25,7 +28,9 @@ public sealed class WindowsSpeechService
 
         var completion = new TaskCompletionSource<SpeakCompletedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler<SpeakCompletedEventArgs> speakCompleted = (_, eventArgs) => completion.TrySetResult(eventArgs);
+        EventHandler<SpeakProgressEventArgs> speakProgress = (_, _) => SpeechProgress?.Invoke();
         synthesizer.SpeakCompleted += speakCompleted;
+        synthesizer.SpeakProgress += speakProgress;
         var startLock = new object();
         var started = false;
         using var cancellationRegistration = cancellationToken.Register(() =>
@@ -70,6 +75,7 @@ public sealed class WindowsSpeechService
         finally
         {
             synthesizer.SpeakCompleted -= speakCompleted;
+            synthesizer.SpeakProgress -= speakProgress;
         }
     }
 }

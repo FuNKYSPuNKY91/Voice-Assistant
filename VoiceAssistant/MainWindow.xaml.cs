@@ -1,8 +1,11 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using System.Windows.Threading;
 using VoiceAssistant.Models;
 using VoiceAssistant.Services;
 
@@ -12,23 +15,68 @@ public partial class MainWindow : Window
 {
     private readonly MicrophoneCaptureService _microphoneCapture = new();
     private readonly WindowsSpeechService _speech = new();
+    private readonly PiperSpeechService _piperSpeech;
     private readonly WhisperSpeechService _whisper = new();
     private readonly OllamaChatClient _ollama = new();
     private readonly List<ChatMessage> _conversation = [];
     private readonly ObservableCollection<ConversationEntry> _conversationEntries = [];
+    private readonly ObservableCollection<double> _visualizerHeights = [];
     private readonly CancellationTokenSource _windowCancellation = new();
+    private readonly AxisAngleRotation3D _ufoRotation = new(new Vector3D(0, 1, 0), 0);
+    private readonly DispatcherTimer _visualizerTimer;
+    private readonly DispatcherTimer _ufoSpinTimer;
+    private readonly UserSettingsStore _settingsStore;
+    private UserSettings _settings = new();
     private CancellationTokenSource? _speechCancellation;
     private bool _isBusy;
     private bool _isRefreshingModels;
+    private bool _isSpeaking;
+    private float _speechActivity;
+    private double _visualizerPhase;
 
     public MainWindow()
+        : this(new UserSettingsStore(), new PiperSpeechService())
     {
+    }
+
+    public MainWindow(UserSettingsStore settingsStore)
+        : this(settingsStore, new PiperSpeechService())
+    {
+    }
+
+    public MainWindow(UserSettingsStore settingsStore, PiperSpeechService piperSpeech)
+    {
+        ArgumentNullException.ThrowIfNull(settingsStore);
+        ArgumentNullException.ThrowIfNull(piperSpeech);
+        _settingsStore = settingsStore;
+        _piperSpeech = piperSpeech;
         InitializeComponent();
+        _settings = _settingsStore.Load();
+        InitializeUfo();
         ConversationItems.ItemsSource = _conversationEntries;
+        VisualizerBars.ItemsSource = _visualizerHeights;
+        for (var index = 0; index < 20; index++)
+        {
+            _visualizerHeights.Add(2);
+        }
+
+        _visualizerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _visualizerTimer.Tick += VisualizerTimer_Tick;
+        _ufoSpinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        _ufoSpinTimer.Tick += UfoSpinTimer_Tick;
+        _ufoSpinTimer.Start();
+        _speech.SpeechProgress += Speech_SpeechProgress;
+        _piperSpeech.SpeechProgress += Speech_SpeechProgress;
         _microphoneCapture.InputLevelChanged += MicrophoneCapture_InputLevelChanged;
         RefreshMicrophones();
+        SpeechEngineSelector.ItemsSource = new[] { WindowsSpeechService.EngineName, PiperSpeechService.EngineName };
+        SpeechEngineSelector.SelectedItem = string.Equals(_settings.SpeechEngine, PiperSpeechService.EngineName,
+            StringComparison.OrdinalIgnoreCase)
+            ? PiperSpeechService.EngineName
+            : WindowsSpeechService.EngineName;
         RefreshVoices();
-        ThemeToggle.IsChecked = true;
+        ThemeToggle.IsChecked = _settings.IsDarkMode;
+        ApplyTheme(_settings.IsDarkMode);
         UpdateModelControls();
         UpdateRecordingButtonState();
         Loaded += MainWindow_Loaded;
@@ -36,7 +84,12 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        SaveSettings();
         _speechCancellation?.Cancel();
+        _visualizerTimer.Stop();
+        _ufoSpinTimer.Stop();
+        _speech.SpeechProgress -= Speech_SpeechProgress;
+        _piperSpeech.SpeechProgress -= Speech_SpeechProgress;
         _microphoneCapture.InputLevelChanged -= MicrophoneCapture_InputLevelChanged;
         _windowCancellation.Cancel();
         _windowCancellation.Dispose();
@@ -46,6 +99,195 @@ public partial class MainWindow : Window
     }
 
     private void RefreshMicrophones_Click(object sender, RoutedEventArgs e) => RefreshMicrophones();
+
+    private void InitializeUfo()
+    {
+        var scene = new Model3DGroup();
+        scene.Children.Add(new AmbientLight(Color.FromRgb(95, 105, 105)));
+        scene.Children.Add(new DirectionalLight(Colors.White, new Vector3D(-1, -2, -3)));
+        scene.Children.Add(new DirectionalLight(Color.FromRgb(124, 255, 40), new Vector3D(1, -0.5, 2)));
+
+        var craftTransform = new Transform3DGroup();
+        craftTransform.Children.Add(new ScaleTransform3D(1.25, 1.25, 1.25));
+        craftTransform.Children.Add(new RotateTransform3D(_ufoRotation));
+        var craft = new Model3DGroup { Transform = craftTransform };
+        var sphere = CreateSphereMesh(36, 20);
+        var hullMaterial = CreateMaterial(Color.FromRgb(58, 65, 64), Color.FromRgb(205, 220, 213), 48);
+        var upperHullMaterial = CreateMaterial(Color.FromRgb(79, 88, 83), Color.FromRgb(225, 238, 230), 56);
+        var domeMaterial = CreateMaterial(Color.FromRgb(35, 112, 75), Color.FromRgb(170, 255, 200), 72);
+        var accentColor = Color.FromRgb(124, 255, 0);
+        var glowMaterial = CreateGlowMaterial(accentColor);
+        var middleGlowMaterial = CreateGlowMaterial(Color.FromArgb(115, accentColor.R, accentColor.G, accentColor.B));
+        var outerGlowMaterial = CreateGlowMaterial(Color.FromArgb(55, accentColor.R, accentColor.G, accentColor.B));
+
+        craft.Children.Add(CreateEllipsoid(sphere, hullMaterial, new Vector3D(1.08, 0.12, 0.76), new Point3D(0, 0, 0)));
+        craft.Children.Add(CreateEllipsoid(sphere, upperHullMaterial, new Vector3D(0.88, 0.07, 0.59), new Point3D(0, 0.075, 0)));
+        craft.Children.Add(new GeometryModel3D
+        {
+            Geometry = CreateDomeMesh(0.43, 0.29, 0.34, 36, 12),
+            Material = domeMaterial,
+            BackMaterial = domeMaterial,
+            Transform = new TranslateTransform3D(0, 0.105, 0)
+        });
+        craft.Children.Add(new GeometryModel3D
+        {
+            Geometry = CreateTorusMesh(1.02, 0.72, 0.085, 0.055, 0, 64, 10),
+            Material = outerGlowMaterial,
+            BackMaterial = outerGlowMaterial
+        });
+        craft.Children.Add(new GeometryModel3D
+        {
+            Geometry = CreateTorusMesh(1.0, 0.70, 0.052, 0.032, 0, 64, 10),
+            Material = middleGlowMaterial,
+            BackMaterial = middleGlowMaterial
+        });
+        craft.Children.Add(new GeometryModel3D
+        {
+            Geometry = CreateTorusMesh(0.99, 0.69, 0.025, 0.015, 0, 64, 10),
+            Material = glowMaterial,
+            BackMaterial = glowMaterial
+        });
+        craft.Children.Add(new GeometryModel3D
+        {
+            Geometry = CreateTorusMesh(0.45, 0.35, 0.012, 0.012, 0.11, 48, 8),
+            Material = glowMaterial,
+            BackMaterial = glowMaterial
+        });
+
+        for (var index = 0; index < 6; index++)
+        {
+            var angle = index * Math.PI / 3;
+            var x = 0.82 * Math.Cos(angle);
+            var z = 0.58 * Math.Sin(angle);
+            craft.Children.Add(CreateEllipsoid(sphere, outerGlowMaterial, new Vector3D(0.105, 0.07, 0.105), new Point3D(x, 0.04, z)));
+            craft.Children.Add(CreateEllipsoid(sphere, glowMaterial, new Vector3D(0.055, 0.035, 0.055), new Point3D(x, 0.04, z)));
+        }
+
+        scene.Children.Add(craft);
+        UfoViewport.Children.Add(new ModelVisual3D { Content = scene });
+    }
+
+    private void UfoSpinTimer_Tick(object? sender, EventArgs e) =>
+        _ufoRotation.Angle = (_ufoRotation.Angle + 2.4) % 360;
+
+    private static GeometryModel3D CreateEllipsoid(MeshGeometry3D sphere, Material material, Vector3D scale, Point3D center)
+    {
+        var transform = new Transform3DGroup();
+        transform.Children.Add(new ScaleTransform3D(scale));
+        transform.Children.Add(new TranslateTransform3D(center.X, center.Y, center.Z));
+        return new GeometryModel3D
+        {
+            Geometry = sphere,
+            Material = material,
+            BackMaterial = material,
+            Transform = transform
+        };
+    }
+
+    private static Material CreateMaterial(Color diffuseColor, Color specularColor, double specularPower)
+    {
+        var material = new MaterialGroup();
+        material.Children.Add(new DiffuseMaterial(new SolidColorBrush(diffuseColor)));
+        material.Children.Add(new SpecularMaterial(new SolidColorBrush(specularColor), specularPower));
+        return material;
+    }
+
+    private static Material CreateGlowMaterial(Color color)
+    {
+        var material = new MaterialGroup();
+        material.Children.Add(new DiffuseMaterial(new SolidColorBrush(color)));
+        material.Children.Add(new EmissiveMaterial(new SolidColorBrush(color)));
+        return material;
+    }
+
+    private static MeshGeometry3D CreateSphereMesh(int segments, int stacks)
+    {
+        var mesh = new MeshGeometry3D();
+        for (var stack = 0; stack <= stacks; stack++)
+        {
+            var phi = Math.PI * stack / stacks;
+            var y = Math.Cos(phi);
+            var ringRadius = Math.Sin(phi);
+            for (var segment = 0; segment <= segments; segment++)
+            {
+                var theta = 2 * Math.PI * segment / segments;
+                var normal = new Vector3D(ringRadius * Math.Cos(theta), y, ringRadius * Math.Sin(theta));
+                mesh.Positions.Add(new Point3D(normal.X, normal.Y, normal.Z));
+                mesh.Normals.Add(normal);
+            }
+        }
+
+        AddGridTriangles(mesh, segments, stacks);
+        return mesh;
+    }
+
+    private static MeshGeometry3D CreateDomeMesh(double radiusX, double height, double radiusZ, int segments, int stacks)
+    {
+        var mesh = new MeshGeometry3D();
+        for (var stack = 0; stack <= stacks; stack++)
+        {
+            var phi = Math.PI * 0.5 * stack / stacks;
+            var ringRadius = Math.Sin(phi);
+            var vertical = Math.Cos(phi);
+            for (var segment = 0; segment <= segments; segment++)
+            {
+                var theta = 2 * Math.PI * segment / segments;
+                var x = radiusX * ringRadius * Math.Cos(theta);
+                var y = height * vertical;
+                var z = radiusZ * ringRadius * Math.Sin(theta);
+                var normal = new Vector3D(x / (radiusX * radiusX), y / (height * height), z / (radiusZ * radiusZ));
+                normal.Normalize();
+                mesh.Positions.Add(new Point3D(x, y, z));
+                mesh.Normals.Add(normal);
+            }
+        }
+
+        AddGridTriangles(mesh, segments, stacks);
+        return mesh;
+    }
+
+    private static MeshGeometry3D CreateTorusMesh(double radiusX, double radiusZ, double tubeRadius, double tubeHeight,
+        double centerY, int majorSegments, int minorSegments)
+    {
+        var mesh = new MeshGeometry3D();
+        for (var major = 0; major <= majorSegments; major++)
+        {
+            var theta = 2 * Math.PI * major / majorSegments;
+            for (var minor = 0; minor <= minorSegments; minor++)
+            {
+                var phi = 2 * Math.PI * minor / minorSegments;
+                var ring = 1 + tubeRadius * Math.Cos(phi);
+                var x = radiusX * ring * Math.Cos(theta);
+                var y = centerY + tubeHeight * Math.Sin(phi);
+                var z = radiusZ * ring * Math.Sin(theta);
+                var normal = new Vector3D(Math.Cos(phi) * Math.Cos(theta), Math.Sin(phi), Math.Cos(phi) * Math.Sin(theta));
+                normal.Normalize();
+                mesh.Positions.Add(new Point3D(x, y, z));
+                mesh.Normals.Add(normal);
+            }
+        }
+
+        AddGridTriangles(mesh, minorSegments, majorSegments);
+        return mesh;
+    }
+
+    private static void AddGridTriangles(MeshGeometry3D mesh, int columns, int rows)
+    {
+        for (var row = 0; row < rows; row++)
+        {
+            for (var column = 0; column < columns; column++)
+            {
+                var first = row * (columns + 1) + column;
+                var nextRow = first + columns + 1;
+                mesh.TriangleIndices.Add(first);
+                mesh.TriangleIndices.Add(first + 1);
+                mesh.TriangleIndices.Add(nextRow);
+                mesh.TriangleIndices.Add(first + 1);
+                mesh.TriangleIndices.Add(nextRow + 1);
+                mesh.TriangleIndices.Add(nextRow);
+            }
+        }
+    }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
@@ -76,6 +318,8 @@ public partial class MainWindow : Window
             ModelSelector.ItemsSource = models;
             ModelSelector.SelectedItem = models.FirstOrDefault(model =>
                                                  model.Equals(previousSelection, StringComparison.OrdinalIgnoreCase))
+                                             ?? models.FirstOrDefault(model =>
+                                                 model.Equals(_settings.OllamaModel, StringComparison.OrdinalIgnoreCase))
                                              ?? models.FirstOrDefault(model =>
                                                  model.Equals(_ollama.Model, StringComparison.OrdinalIgnoreCase))
                                              ?? models.FirstOrDefault();
@@ -111,30 +355,101 @@ public partial class MainWindow : Window
 
     private void RefreshVoices()
     {
+        var usePiper = IsPiperEngineSelected;
+        VoiceLabel.Text = usePiper ? "Piper voice" : "Microsoft voice";
+        OpenPiperVoicesFolderButton.Visibility = usePiper ? Visibility.Visible : Visibility.Collapsed;
         try
         {
-            var voices = _speech.GetInstalledVoices(out var defaultVoiceName);
-            VoiceSelector.ItemsSource = voices;
-            VoiceSelector.SelectedItem = voices.FirstOrDefault(voice =>
-                                               voice.Equals(defaultVoiceName, StringComparison.OrdinalIgnoreCase))
-                                           ?? voices.FirstOrDefault();
-            VoiceSelector.IsEnabled = voices.Count > 0;
-            if (voices.Count == 0)
+            if (usePiper)
             {
-                StatusText.Text = "No enabled Microsoft speech voices were found. Typed chat remains available.";
+                var voices = _piperSpeech.GetInstalledVoices();
+                VoiceSelector.DisplayMemberPath = nameof(PiperVoiceModel.Name);
+                VoiceSelector.ItemsSource = voices;
+                VoiceSelector.SelectedItem = voices.FirstOrDefault(voice =>
+                    voice.Name.Equals(_settings.PiperVoice, StringComparison.OrdinalIgnoreCase)) ?? voices.FirstOrDefault();
+                if (!_piperSpeech.IsAvailable)
+                {
+                    StatusText.Text = "Piper runtime not found. Install piper-tts and make piper.exe available on PATH.";
+                }
+                else if (voices.Count == 0)
+                {
+                    StatusText.Text = $"No Piper voices found. Put each .onnx model and matching .onnx.json in {_piperSpeech.VoicesDirectory}.";
+                }
+            }
+            else
+            {
+                var voices = _speech.GetInstalledVoices(out var defaultVoiceName);
+                VoiceSelector.DisplayMemberPath = string.Empty;
+                VoiceSelector.ItemsSource = voices;
+                VoiceSelector.SelectedItem = voices.FirstOrDefault(voice =>
+                                                   voice.Equals(_settings.SpeechVoice, StringComparison.OrdinalIgnoreCase))
+                                               ?? voices.FirstOrDefault(voice =>
+                                                   voice.Equals(defaultVoiceName, StringComparison.OrdinalIgnoreCase))
+                                               ?? voices.FirstOrDefault();
+                if (voices.Count == 0)
+                {
+                    StatusText.Text = "No enabled Microsoft speech voices were found. Typed chat remains available.";
+                }
             }
         }
         catch (Exception exception)
         {
             VoiceSelector.ItemsSource = Array.Empty<string>();
-            VoiceSelector.IsEnabled = false;
-            StatusText.Text = $"Couldn't list Windows speech voices: {exception.Message} Typed chat remains available.";
+            StatusText.Text = usePiper
+                ? $"Couldn't list Piper voices: {exception.Message} Typed chat remains available."
+                : $"Couldn't list Windows speech voices: {exception.Message} Typed chat remains available.";
+        }
+
+        UpdateVoiceControls();
+    }
+
+    private bool IsPiperEngineSelected => SpeechEngineSelector.SelectedItem as string == PiperSpeechService.EngineName;
+
+    private void SpeechEngineSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SpeechEngineSelector.SelectedItem is not null)
+        {
+            RefreshVoices();
+        }
+    }
+
+    private void VoiceSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsPiperEngineSelected)
+        {
+            _settings.PiperVoice = (VoiceSelector.SelectedItem as PiperVoiceModel)?.Name;
+        }
+        else
+        {
+            _settings.SpeechVoice = VoiceSelector.SelectedItem as string;
+        }
+    }
+
+    private void RefreshVoices_Click(object sender, RoutedEventArgs e) => RefreshVoices();
+
+    private void OpenPiperVoicesFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(_piperSpeech.VoicesDirectory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_piperSpeech.VoicesDirectory)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"Couldn't open the Piper voices folder: {exception.Message}";
         }
     }
 
     private void ThemeToggle_Changed(object sender, RoutedEventArgs e)
     {
-        var isDark = ThemeToggle.IsChecked == true;
+        ApplyTheme(ThemeToggle.IsChecked == true);
+    }
+
+    private void ApplyTheme(bool isDark)
+    {
         SetThemeBrush("WindowBackgroundBrush", isDark ? Color.FromRgb(23, 26, 33) : Color.FromRgb(247, 248, 250));
         SetThemeBrush("SurfaceBrush", isDark ? Color.FromRgb(42, 42, 42) : Color.FromRgb(250, 250, 250));
         SetThemeBrush("PrimaryTextBrush", isDark ? Color.FromRgb(237, 240, 246) : Color.FromRgb(23, 32, 46));
@@ -143,6 +458,40 @@ public partial class MainWindow : Window
         SetThemeBrush("ControlBackgroundBrush", isDark ? Color.FromRgb(34, 34, 34) : Color.FromRgb(242, 242, 242));
         SetThemeBrush("ControlForegroundBrush", isDark ? Color.FromRgb(243, 244, 246) : Color.FromRgb(23, 32, 46));
         SetThemeBrush("ConversationEntryBrush", isDark ? Color.FromRgb(48, 48, 48) : Colors.White);
+        UpdateMicrophoneIcon();
+    }
+
+    private void RecordingMicrophone_MouseEnter(object sender, MouseEventArgs e) =>
+        UpdateMicrophoneIcon(isHovered: true);
+
+    private void RecordingMicrophone_MouseLeave(object sender, MouseEventArgs e) =>
+        UpdateMicrophoneIcon(isHovered: false);
+
+    private void SaveSettings()
+    {
+        var microphone = MicrophoneSelector.SelectedItem as MicrophoneDevice;
+        var channel = ChannelSelector.SelectedItem as MicrophoneChannel;
+        try
+        {
+            _settingsStore.Save(new UserSettings
+            {
+                IsDarkMode = ThemeToggle.IsChecked == true,
+                MicrophoneDeviceNumber = microphone?.DeviceNumber,
+                MicrophoneName = microphone?.Name,
+                MicrophoneChannelCount = microphone?.ChannelCount,
+                MicrophoneChannelNumber = channel?.ChannelNumber,
+                OllamaModel = ModelSelector.SelectedItem as string,
+                SpeechVoice = IsPiperEngineSelected ? _settings.SpeechVoice : VoiceSelector.SelectedItem as string,
+                SpeechEngine = SpeechEngineSelector.SelectedItem as string,
+                PiperVoice = IsPiperEngineSelected
+                    ? (VoiceSelector.SelectedItem as PiperVoiceModel)?.Name
+                    : _settings.PiperVoice
+            });
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.WriteLine($"Couldn't save user settings: {exception.Message}");
+        }
     }
 
     private static void SetThemeBrush(string key, Color color) =>
@@ -173,7 +522,60 @@ public partial class MainWindow : Window
         {
             AudioLevelBar.Value = level;
             AudioLevelText.Text = $"Mic level: {Math.Round(level)}%";
+            if (_microphoneCapture.IsRecording && !_isSpeaking)
+            {
+                VisualizerStatusText.Text = "MICROPHONE";
+                DrawVisualizer(level / 100f);
+            }
         }));
+    }
+
+    private void Speech_SpeechProgress()
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_isSpeaking)
+            {
+                _speechActivity = 1;
+            }
+        }));
+    }
+
+    private void VisualizerTimer_Tick(object? sender, EventArgs e)
+    {
+        _speechActivity = Math.Max(0.18f, _speechActivity * 0.94f);
+        DrawVisualizer(_speechActivity);
+    }
+
+    private void DrawVisualizer(float intensity)
+    {
+        _visualizerPhase += 0.47;
+        var amplitude = Math.Sqrt(Math.Clamp(intensity, 0, 1));
+        var lastIndex = _visualizerHeights.Count - 1;
+        for (var index = 0; index <= lastIndex; index++)
+        {
+            var wave = 0.2 + 0.8 * Math.Abs(Math.Sin(index * 0.62 + _visualizerPhase));
+            var distanceFromCenter = Math.Abs(index - lastIndex / 2d) / Math.Max(1, lastIndex / 2d);
+            var envelope = 0.25 + 0.75 * (1 - distanceFromCenter);
+            _visualizerHeights[index] = 2 + amplitude * 24 * wave * envelope;
+        }
+    }
+
+    private void ResetVisualizer()
+    {
+        _visualizerTimer.Stop();
+        _isSpeaking = false;
+        _speechActivity = 0;
+        VisualizerStatusText.Text = "READY";
+        foreach (var index in Enumerable.Range(0, _visualizerHeights.Count))
+        {
+            _visualizerHeights[index] = 2;
+        }
     }
 
     private async Task EnsureWhisperModelAsync()
@@ -212,12 +614,34 @@ public partial class MainWindow : Window
     private void RefreshMicrophones()
     {
         var selected = MicrophoneSelector.SelectedItem as MicrophoneDevice;
+        var selectedChannel = ChannelSelector.SelectedItem as MicrophoneChannel;
         try
         {
             var devices = MicrophoneCaptureService.GetInputDevices();
             MicrophoneSelector.ItemsSource = devices;
-            MicrophoneSelector.SelectedItem = devices.FirstOrDefault(device => device.DeviceNumber == selected?.DeviceNumber)
-                                               ?? devices.FirstOrDefault();
+            var preferredDevice = selected ?? FindSavedMicrophone(devices);
+            MicrophoneSelector.SelectedItem = devices.FirstOrDefault(device =>
+                                                     preferredDevice is not null &&
+                                                     device.DeviceNumber == preferredDevice.DeviceNumber &&
+                                                     device.Name == preferredDevice.Name)
+                                                 ?? devices.FirstOrDefault(device =>
+                                                     device.Name == preferredDevice?.Name)
+                                                 ?? devices.FirstOrDefault();
+            if (selected is null && _settings.MicrophoneChannelNumber is int savedChannelNumber)
+            {
+                ChannelSelector.SelectedItem = ChannelSelector.Items
+                    .OfType<MicrophoneChannel>()
+                    .FirstOrDefault(channel => channel.ChannelNumber == savedChannelNumber)
+                    ?? ChannelSelector.SelectedItem;
+            }
+            else if (selectedChannel is not null)
+            {
+                ChannelSelector.SelectedItem = ChannelSelector.Items
+                    .OfType<MicrophoneChannel>()
+                    .FirstOrDefault(channel => channel.ChannelNumber == selectedChannel.ChannelNumber)
+                    ?? ChannelSelector.Items.Cast<object>().FirstOrDefault();
+            }
+
             UpdateRecordingButtonState();
             if (devices.Count == 0)
             {
@@ -230,6 +654,19 @@ public partial class MainWindow : Window
             UpdateRecordingButtonState();
             StatusText.Text = $"Couldn't list microphones: {exception.Message} You can still type a message.";
         }
+    }
+
+    private MicrophoneDevice? FindSavedMicrophone(IReadOnlyList<MicrophoneDevice> devices)
+    {
+        if (_settings.MicrophoneName is null)
+        {
+            return null;
+        }
+
+        var namedDevices = devices.Where(device => device.Name.Equals(_settings.MicrophoneName, StringComparison.OrdinalIgnoreCase));
+        return namedDevices.FirstOrDefault(device => device.DeviceNumber == _settings.MicrophoneDeviceNumber)
+               ?? namedDevices.FirstOrDefault(device => device.ChannelCount == _settings.MicrophoneChannelCount)
+               ?? namedDevices.FirstOrDefault();
     }
 
     private async void StartRecording_Click(object sender, RoutedEventArgs e)
@@ -275,10 +712,12 @@ public partial class MainWindow : Window
             AudioLevelText.Text = "Mic level: 0%";
             _microphoneCapture.StartRecording(microphone.DeviceNumber, channel.ChannelNumber);
             SetRecordingState(true);
+            VisualizerStatusText.Text = "MICROPHONE";
             StatusText.Text = $"Recording from {microphone.Name}, input {channel.ChannelNumber}. Stop recording to transcribe and send.";
         }
         catch (Exception exception)
         {
+            ResetVisualizer();
             StatusText.Text = $"Couldn't start microphone recording: {exception.Message}";
         }
     }
@@ -292,6 +731,7 @@ public partial class MainWindow : Window
             SetRecordingState(false);
             AudioLevelBar.Value = 0;
             AudioLevelText.Text = "Mic level: 0%";
+            ResetVisualizer();
             StatusText.Text = "Transcribing locally with Whisper…";
             var recognizedText = await Task.Run(
                 () => _whisper.TranscribeAsync(audio, _windowCancellation.Token),
@@ -302,6 +742,7 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             SetRecordingState(false);
+            ResetVisualizer();
             StatusText.Text = $"Couldn't transcribe or send the recording: {exception.Message}";
         }
         finally
@@ -398,12 +839,30 @@ public partial class MainWindow : Window
     private async Task SpeakReplyAsync(string reply)
     {
         StatusText.Text = "Speaking reply aloud…";
+        _isSpeaking = true;
+        _speechActivity = 0.65f;
+        VisualizerStatusText.Text = "AI SPEAKING";
+        _visualizerTimer.Start();
         using var speechCancellation = new CancellationTokenSource();
         _speechCancellation = speechCancellation;
         StopSpeakingButton.IsEnabled = true;
         try
         {
-            await _speech.SpeakAsync(reply, VoiceSelector.SelectedItem as string, speechCancellation.Token);
+            if (IsPiperEngineSelected)
+            {
+                if (VoiceSelector.SelectedItem is not PiperVoiceModel piperVoice)
+                {
+                    StatusText.Text = "Choose an installed Piper voice before playing speech.";
+                    return;
+                }
+
+                await _piperSpeech.SpeakAsync(reply, piperVoice, speechCancellation.Token);
+            }
+            else
+            {
+                await _speech.SpeakAsync(reply, VoiceSelector.SelectedItem as string, speechCancellation.Token);
+            }
+
             StatusText.Text = "Ready.";
         }
         catch (OperationCanceledException) when (speechCancellation.IsCancellationRequested)
@@ -412,7 +871,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            StatusText.Text = $"Reply received, but Windows couldn't speak it: {exception.Message}";
+            var engineName = IsPiperEngineSelected ? "Piper" : "Windows";
+            StatusText.Text = $"Reply received, but {engineName} couldn't speak it: {exception.Message}";
         }
         finally
         {
@@ -422,6 +882,7 @@ public partial class MainWindow : Window
             }
 
             StopSpeakingButton.IsEnabled = false;
+            ResetVisualizer();
         }
     }
 
@@ -430,7 +891,7 @@ public partial class MainWindow : Window
         _isBusy = isBusy;
         SendButton.IsEnabled = !isBusy;
         MessageInput.IsEnabled = !isBusy;
-        VoiceSelector.IsEnabled = !isBusy && !_microphoneCapture.IsRecording && VoiceSelector.Items.Count > 0;
+        UpdateVoiceControls();
         StopSpeakingButton.IsEnabled = false;
         MicrophoneSelector.IsEnabled = !isBusy && !_microphoneCapture.IsRecording;
         ChannelSelector.IsEnabled = !isBusy && !_microphoneCapture.IsRecording && MicrophoneSelector.SelectedItem is MicrophoneDevice;
@@ -441,7 +902,7 @@ public partial class MainWindow : Window
 
     private void SetRecordingState(bool isRecording)
     {
-        VoiceSelector.IsEnabled = !isRecording && !_isBusy && VoiceSelector.Items.Count > 0;
+        UpdateVoiceControls(isRecording);
         MicrophoneSelector.IsEnabled = !isRecording;
         ChannelSelector.IsEnabled = !isRecording && MicrophoneSelector.SelectedItem is MicrophoneDevice;
         RefreshMicrophonesButton.IsEnabled = !isRecording;
@@ -449,18 +910,49 @@ public partial class MainWindow : Window
         UpdateModelControls(isRecording);
         if (isRecording)
         {
+            VisualizerStatusText.Text = "MICROPHONE";
+        }
+        else if (!_isSpeaking)
+        {
+            ResetVisualizer();
+        }
+
+        if (isRecording)
+        {
             SendButton.IsEnabled = false;
             MessageInput.IsEnabled = false;
         }
     }
 
+    private void UpdateVoiceControls(bool? isRecording = null)
+    {
+        var canChangeVoice = !_isBusy && !(isRecording ?? _microphoneCapture.IsRecording);
+        SpeechEngineSelector.IsEnabled = canChangeVoice;
+        VoiceSelector.IsEnabled = canChangeVoice && VoiceSelector.Items.Count > 0;
+        RefreshVoicesButton.IsEnabled = canChangeVoice;
+        OpenPiperVoicesFolderButton.IsEnabled = canChangeVoice && IsPiperEngineSelected;
+    }
+
     private void UpdateRecordingButtonState(bool? isRecording = null)
     {
         var recording = isRecording ?? _microphoneCapture.IsRecording;
-        RecordingMicrophoneIcon.Fill = recording ? Brushes.Red : Brushes.White;
+        UpdateMicrophoneIcon(recording);
         StartRecordingButton.ToolTip = recording ? "Stop recording" : "Start recording";
         StartRecordingButton.IsEnabled = !_isBusy && (recording ||
             (_whisper.IsModelAvailable && MicrophoneSelector.Items.Count > 0));
+    }
+
+    private void UpdateMicrophoneIcon(bool? isRecording = null, bool? isHovered = null)
+    {
+        var recording = isRecording ?? _microphoneCapture.IsRecording;
+        var hovered = isHovered ?? StartRecordingButton.IsMouseOver;
+        var isDarkMode = ThemeToggle.IsChecked == true;
+        var color = recording
+            ? Colors.Red
+            : hovered
+                ? isDarkMode ? Color.FromRgb(215, 215, 215) : Color.FromRgb(48, 48, 48)
+                : isDarkMode ? Colors.White : Colors.Black;
+        RecordingMicrophoneIcon.Fill = new SolidColorBrush(color);
     }
 
     private sealed record ConversationEntry(string Role, string Content, string SpeechText);
