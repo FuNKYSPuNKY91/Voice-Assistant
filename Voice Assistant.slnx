@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="VoiceAssistant\VoiceAssistant.csproj" />
+  <Project Path="VoiceAssistant.Tests\VoiceAssistant.Tests.csproj" />
+</Solution>

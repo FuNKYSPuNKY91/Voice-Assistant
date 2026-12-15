@@ -1,0 +1,131 @@
+<Window x:Class="VoiceAssistant.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Qwen Voice Assistant"
+        Height="760"
+        Width="900"
+        MinHeight="620"
+        MinWidth="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        Foreground="{DynamicResource PrimaryTextBrush}">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock FontSize="26" FontWeight="SemiBold" Text="Qwen Voice Assistant" />
+                <TextBlock Margin="0,5,0,0" Foreground="{DynamicResource SecondaryTextBrush}"
+                           Text="Private, local conversations powered by Ollama." />
+            </StackPanel>
+            <CheckBox x:Name="ThemeToggle" Grid.Column="1" VerticalAlignment="Center"
+                      Foreground="{DynamicResource PrimaryTextBrush}" Content="Dark mode"
+                      Checked="ThemeToggle_Changed" Unchecked="ThemeToggle_Changed" />
+        </Grid>
+
+        <DockPanel Grid.Row="1" Margin="0,0,0,14" LastChildFill="False">
+            <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}" Text="Microphone" />
+            <ComboBox x:Name="MicrophoneSelector" Width="260" Height="34" VerticalContentAlignment="Center"
+                      SelectionChanged="MicrophoneSelector_SelectionChanged" />
+            <TextBlock VerticalAlignment="Center" Margin="8,0,6,0" FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}" Text="Channel" />
+            <ComboBox x:Name="ChannelSelector" Width="100" Height="34" VerticalContentAlignment="Center" />
+            <Button x:Name="RefreshMicrophonesButton" Content="Refresh" Click="RefreshMicrophones_Click" />
+            <Button x:Name="StopSpeakingButton" DockPanel.Dock="Right" Content="Stop speaking" IsEnabled="False"
+                    Click="StopSpeaking_Click" />
+        </DockPanel>
+
+        <DockPanel Grid.Row="2" Margin="0,0,0,12" LastChildFill="False">
+            <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}" Text="Ollama model" />
+            <ComboBox x:Name="ModelSelector" Width="260" Height="34" VerticalContentAlignment="Center" />
+            <Button x:Name="RefreshModelsButton" Content="Refresh models" Click="RefreshModels_Click" />
+        </DockPanel>
+
+        <DockPanel Grid.Row="3" Margin="0,0,0,12" LastChildFill="False">
+            <TextBlock VerticalAlignment="Top" Margin="0,6,10,0" FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}" Text="Microsoft voice" />
+            <ListBox x:Name="VoiceSelector" Width="260" Height="76" SelectionMode="Single" />
+        </DockPanel>
+
+        <DockPanel Grid.Row="4" Margin="0,0,0,12" LastChildFill="False">
+            <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}" Text="Speech recognition" />
+            <ComboBox x:Name="TranscriptionSelector" Width="210" Height="34" VerticalContentAlignment="Center"
+                      SelectionChanged="TranscriptionSelector_SelectionChanged" />
+            <Button x:Name="DownloadWhisperModelButton" Content="Download Whisper model"
+                    Click="DownloadWhisperModel_Click" />
+        </DockPanel>
+
+        <Border Grid.Row="5" Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+            <ScrollViewer x:Name="ConversationScroll" VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="ConversationItems">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Margin="0,4" Padding="10" Background="{DynamicResource ConversationEntryBrush}"
+                                    CornerRadius="6">
+                                <StackPanel>
+                                    <TextBlock FontSize="15" Foreground="{DynamicResource PrimaryTextBrush}"
+                                               TextWrapping="Wrap" Text="{Binding Content}" />
+                                    <Button Content="Play this reply" HorizontalAlignment="Left" Padding="10,4"
+                                            Tag="{Binding SpeechText}" Click="ReplayReply_Click">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Role}" Value="assistant">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <StackPanel Grid.Row="6" Margin="0,14,0,8">
+            <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                <TextBlock x:Name="AudioLevelText" Width="112" VerticalAlignment="Center"
+                           Foreground="{DynamicResource SecondaryTextBrush}" Text="Mic level: 0%" />
+                <ProgressBar x:Name="AudioLevelBar" Width="220" Height="12" Minimum="0" Maximum="100"
+                             VerticalAlignment="Center" AutomationProperties.Name="Microphone input level" />
+            </DockPanel>
+            <TextBox x:Name="MessageInput" MinHeight="110" MaxHeight="180" Padding="10"
+                     VerticalContentAlignment="Top" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" PreviewKeyDown="MessageInput_KeyDown" />
+            <StackPanel Margin="0,8,0,0" HorizontalAlignment="Right" Orientation="Horizontal">
+                <Button x:Name="StartRecordingButton" Content="Start recording" Click="StartRecording_Click" />
+                <Button x:Name="PlayRecordingButton" Content="Play preview" IsEnabled="False"
+                        Click="PlayRecording_Click" />
+                <Button x:Name="DiscardRecordingButton" Content="Discard" IsEnabled="False"
+                        Click="DiscardRecording_Click" />
+                <Button x:Name="TranscribeRecordingButton" Content="Transcribe &amp; send" IsEnabled="False"
+                        Click="TranscribeRecording_Click" />
+                <Button x:Name="SendButton" Content="Send" Click="SendButton_Click" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock x:Name="StatusText" Grid.Row="7" MinHeight="22" Foreground="{DynamicResource SecondaryTextBrush}"
+                   Text="Choose a microphone, or type a message. Audio and chat stay on this PC." TextWrapping="Wrap" />
+    </Grid>
+</Window>
