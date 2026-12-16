@@ -21,9 +21,11 @@ public partial class MainWindow : Window
     private readonly List<ChatMessage> _conversation = [];
     private readonly ObservableCollection<ConversationEntry> _conversationEntries = [];
     private readonly ObservableCollection<double> _visualizerHeights = [];
+    private readonly VoiceActivityDetector _handsFreeActivityDetector = new();
     private readonly CancellationTokenSource _windowCancellation = new();
     private readonly AxisAngleRotation3D _ufoRotation = new(new Vector3D(0, 1, 0), 0);
     private readonly DispatcherTimer _visualizerTimer;
+    private readonly DispatcherTimer _handsFreeTimer;
     private readonly DispatcherTimer _ufoSpinTimer;
     private readonly UserSettingsStore _settingsStore;
     private UserSettings _settings = new();
@@ -31,6 +33,8 @@ public partial class MainWindow : Window
     private bool _isBusy;
     private bool _isRefreshingModels;
     private bool _isSpeaking;
+    private bool _handsFreeEnabled;
+    private int _handsFreeInterruptionPending;
     private float _speechActivity;
     private double _visualizerPhase;
 
@@ -62,6 +66,8 @@ public partial class MainWindow : Window
 
         _visualizerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         _visualizerTimer.Tick += VisualizerTimer_Tick;
+        _handsFreeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _handsFreeTimer.Tick += HandsFreeTimer_Tick;
         _ufoSpinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         _ufoSpinTimer.Tick += UfoSpinTimer_Tick;
         _ufoSpinTimer.Start();
@@ -79,6 +85,7 @@ public partial class MainWindow : Window
         ApplyTheme(_settings.IsDarkMode);
         UpdateModelControls();
         UpdateRecordingButtonState();
+        UpdateHandsFreeButtonState();
         Loaded += MainWindow_Loaded;
     }
 
@@ -87,6 +94,7 @@ public partial class MainWindow : Window
         SaveSettings();
         _speechCancellation?.Cancel();
         _visualizerTimer.Stop();
+        _handsFreeTimer.Stop();
         _ufoSpinTimer.Stop();
         _speech.SpeechProgress -= Speech_SpeechProgress;
         _piperSpeech.SpeechProgress -= Speech_SpeechProgress;
@@ -366,7 +374,10 @@ public partial class MainWindow : Window
                 VoiceSelector.DisplayMemberPath = nameof(PiperVoiceModel.Name);
                 VoiceSelector.ItemsSource = voices;
                 VoiceSelector.SelectedItem = voices.FirstOrDefault(voice =>
-                    voice.Name.Equals(_settings.PiperVoice, StringComparison.OrdinalIgnoreCase)) ?? voices.FirstOrDefault();
+                    voice.Name.Equals(_settings.PiperVoice, StringComparison.OrdinalIgnoreCase))
+                    ?? voices.FirstOrDefault(voice =>
+                        voice.Name.Equals(PiperSpeechService.DefaultVoiceName, StringComparison.OrdinalIgnoreCase))
+                    ?? voices.FirstOrDefault();
                 if (!_piperSpeech.IsAvailable)
                 {
                     StatusText.Text = "Piper runtime not found. Install piper-tts and make piper.exe available on PATH.";
@@ -458,6 +469,8 @@ public partial class MainWindow : Window
         SetThemeBrush("ControlBackgroundBrush", isDark ? Color.FromRgb(34, 34, 34) : Color.FromRgb(242, 242, 242));
         SetThemeBrush("ControlForegroundBrush", isDark ? Color.FromRgb(243, 244, 246) : Color.FromRgb(23, 32, 46));
         SetThemeBrush("ConversationEntryBrush", isDark ? Color.FromRgb(48, 48, 48) : Colors.White);
+        SetThemeBrush("SendButtonForegroundBrush", isDark ? Colors.White : Colors.Black);
+        SetThemeBrush("SendButtonHoverForegroundBrush", isDark ? Color.FromRgb(184, 184, 184) : Color.FromRgb(48, 48, 48));
         UpdateMicrophoneIcon();
     }
 
@@ -518,16 +531,51 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_handsFreeEnabled && _microphoneCapture.IsRecording &&
+            _handsFreeActivityDetector.Observe(level, DateTimeOffset.UtcNow) && _isSpeaking)
+        {
+            _microphoneCapture.ClearRecordingBuffer();
+            Interlocked.Exchange(ref _handsFreeInterruptionPending, 1);
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_handsFreeEnabled && _isSpeaking)
+                {
+                    StatusText.Text = "Listening for your interruption…";
+                    _speechCancellation?.Cancel();
+                }
+            }));
+        }
+
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
-            AudioLevelBar.Value = level;
-            AudioLevelText.Text = $"Mic level: {Math.Round(level)}%";
             if (_microphoneCapture.IsRecording && !_isSpeaking)
             {
                 VisualizerStatusText.Text = "MICROPHONE";
                 DrawVisualizer(level / 100f);
             }
         }));
+    }
+
+    private async void HandsFreeTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_handsFreeEnabled || !_microphoneCapture.IsRecording || _isSpeaking || _isBusy)
+        {
+            return;
+        }
+
+        if (!_handsFreeActivityDetector.HasBeenSilentFor(DateTimeOffset.UtcNow, TimeSpan.FromMilliseconds(800)))
+        {
+            if (!_handsFreeActivityDetector.HasPotentialSpeech)
+            {
+                _microphoneCapture.ClearRecordingBuffer();
+            }
+
+            return;
+        }
+
+        _handsFreeActivityDetector.Reset();
+        StatusText.Text = "Speech detected. Transcribing with Whisper…";
+        await StopRecordingAsync();
     }
 
     private void Speech_SpeechProgress()
@@ -682,43 +730,98 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (TryStartMicrophoneCapture() && MicrophoneSelector.SelectedItem is MicrophoneDevice microphone &&
+            ChannelSelector.SelectedItem is MicrophoneChannel channel)
+        {
+            StatusText.Text = $"Recording from {microphone.Name}, input {channel.ChannelNumber}. Stop recording to transcribe and send.";
+        }
+    }
+
+    private async void HandsFreeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (HandsFreeButton.IsChecked != true)
+        {
+            _handsFreeEnabled = false;
+            _handsFreeTimer.Stop();
+            _handsFreeActivityDetector.Reset();
+            if (!_isSpeaking && _microphoneCapture.IsRecording)
+            {
+                await StopHandsFreeCaptureAsync();
+            }
+
+            if (!_isSpeaking)
+            {
+                ResetVisualizer();
+            }
+
+            StatusText.Text = _isSpeaking
+                ? "Hands-free mode is off. The current reply will finish playing."
+                : "Hands-free mode is off.";
+            UpdateHandsFreeButtonState();
+            return;
+        }
+
+        if (_isBusy && !_handsFreeEnabled)
+        {
+            HandsFreeButton.IsChecked = false;
+            return;
+        }
+
+        _handsFreeEnabled = true;
+        _handsFreeActivityDetector.Reset();
+        if (!_microphoneCapture.IsRecording && !TryStartMicrophoneCapture())
+        {
+            _handsFreeEnabled = false;
+            HandsFreeButton.IsChecked = false;
+            UpdateHandsFreeButtonState();
+            return;
+        }
+
+        _handsFreeTimer.Start();
+        StatusText.Text = "Hands-free mode is on. Speak naturally; pause briefly to send.";
+        UpdateHandsFreeButtonState();
+    }
+
+    private bool TryStartMicrophoneCapture()
+    {
         if (ModelSelector.SelectedItem is not string)
         {
             StatusText.Text = "Select an installed Ollama model before recording, or install one and choose Refresh models.";
-            return;
+            return false;
         }
 
         if (MicrophoneSelector.SelectedItem is not MicrophoneDevice microphone)
         {
             StatusText.Text = "Select an available microphone first.";
-            return;
+            return false;
         }
 
         if (ChannelSelector.SelectedItem is not MicrophoneChannel channel)
         {
             StatusText.Text = "Select an available microphone channel first.";
-            return;
+            return false;
         }
 
         if (!_whisper.IsModelAvailable)
         {
             StatusText.Text = "The Whisper model is downloading or unavailable. Check the download status and restart the app to retry.";
-            return;
+            return false;
         }
 
         try
         {
-            AudioLevelBar.Value = 0;
-            AudioLevelText.Text = "Mic level: 0%";
+            _handsFreeActivityDetector.Reset();
             _microphoneCapture.StartRecording(microphone.DeviceNumber, channel.ChannelNumber);
             SetRecordingState(true);
             VisualizerStatusText.Text = "MICROPHONE";
-            StatusText.Text = $"Recording from {microphone.Name}, input {channel.ChannelNumber}. Stop recording to transcribe and send.";
+            StatusText.Text = $"Listening on {microphone.Name}, input {channel.ChannelNumber}.";
+            return true;
         }
         catch (Exception exception)
         {
             ResetVisualizer();
             StatusText.Text = $"Couldn't start microphone recording: {exception.Message}";
+            return false;
         }
     }
 
@@ -729,8 +832,6 @@ public partial class MainWindow : Window
         {
             var audio = await _microphoneCapture.StopRecordingAsync();
             SetRecordingState(false);
-            AudioLevelBar.Value = 0;
-            AudioLevelText.Text = "Mic level: 0%";
             ResetVisualizer();
             StatusText.Text = "Transcribing locally with Whisper…";
             var recognizedText = await Task.Run(
@@ -748,6 +849,32 @@ public partial class MainWindow : Window
         finally
         {
             SetBusyState(false);
+            if (_handsFreeEnabled && !_microphoneCapture.IsRecording && !_windowCancellation.IsCancellationRequested)
+            {
+                TryStartMicrophoneCapture();
+            }
+        }
+    }
+
+    private async Task StopHandsFreeCaptureAsync()
+    {
+        if (!_microphoneCapture.IsRecording)
+        {
+            return;
+        }
+
+        try
+        {
+            await _microphoneCapture.StopRecordingAsync();
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"Microphone capture stopped with an error: {exception.Message}";
+        }
+        finally
+        {
+            SetRecordingState(false);
+            _handsFreeActivityDetector.Reset();
         }
     }
 
@@ -838,9 +965,14 @@ public partial class MainWindow : Window
 
     private async Task SpeakReplyAsync(string reply)
     {
-        StatusText.Text = "Speaking reply aloud…";
         _isSpeaking = true;
         _speechActivity = 0.65f;
+        if (_handsFreeEnabled && !_microphoneCapture.IsRecording)
+        {
+            TryStartMicrophoneCapture();
+        }
+
+        StatusText.Text = "Speaking reply aloud…";
         VisualizerStatusText.Text = "AI SPEAKING";
         _visualizerTimer.Start();
         using var speechCancellation = new CancellationTokenSource();
@@ -882,7 +1014,29 @@ public partial class MainWindow : Window
             }
 
             StopSpeakingButton.IsEnabled = false;
+            var wasInterruptedByVoice = Interlocked.Exchange(ref _handsFreeInterruptionPending, 0) == 1;
             ResetVisualizer();
+            if (_handsFreeEnabled)
+            {
+                if (!wasInterruptedByVoice && _microphoneCapture.IsRecording)
+                {
+                    await StopHandsFreeCaptureAsync();
+                }
+
+                if (_handsFreeEnabled && !_microphoneCapture.IsRecording)
+                {
+                    TryStartMicrophoneCapture();
+                }
+
+                if (_microphoneCapture.IsRecording)
+                {
+                    VisualizerStatusText.Text = "MICROPHONE";
+                }
+            }
+            else if (_microphoneCapture.IsRecording)
+            {
+                await StopHandsFreeCaptureAsync();
+            }
         }
     }
 
@@ -897,16 +1051,18 @@ public partial class MainWindow : Window
         ChannelSelector.IsEnabled = !isBusy && !_microphoneCapture.IsRecording && MicrophoneSelector.SelectedItem is MicrophoneDevice;
         RefreshMicrophonesButton.IsEnabled = !isBusy && !_microphoneCapture.IsRecording;
         UpdateRecordingButtonState();
+        UpdateHandsFreeButtonState();
         UpdateModelControls();
     }
 
     private void SetRecordingState(bool isRecording)
     {
         UpdateVoiceControls(isRecording);
-        MicrophoneSelector.IsEnabled = !isRecording;
-        ChannelSelector.IsEnabled = !isRecording && MicrophoneSelector.SelectedItem is MicrophoneDevice;
-        RefreshMicrophonesButton.IsEnabled = !isRecording;
+        MicrophoneSelector.IsEnabled = !isRecording && !_isBusy;
+        ChannelSelector.IsEnabled = !isRecording && !_isBusy && MicrophoneSelector.SelectedItem is MicrophoneDevice;
+        RefreshMicrophonesButton.IsEnabled = !isRecording && !_isBusy;
         UpdateRecordingButtonState(isRecording);
+        UpdateHandsFreeButtonState();
         UpdateModelControls(isRecording);
         if (isRecording)
         {
@@ -917,11 +1073,8 @@ public partial class MainWindow : Window
             ResetVisualizer();
         }
 
-        if (isRecording)
-        {
-            SendButton.IsEnabled = false;
-            MessageInput.IsEnabled = false;
-        }
+        SendButton.IsEnabled = !isRecording && !_isBusy;
+        MessageInput.IsEnabled = !isRecording && !_isBusy;
     }
 
     private void UpdateVoiceControls(bool? isRecording = null)
@@ -940,6 +1093,15 @@ public partial class MainWindow : Window
         StartRecordingButton.ToolTip = recording ? "Stop recording" : "Start recording";
         StartRecordingButton.IsEnabled = !_isBusy && (recording ||
             (_whisper.IsModelAvailable && MicrophoneSelector.Items.Count > 0));
+        UpdateHandsFreeButtonState();
+    }
+
+    private void UpdateHandsFreeButtonState()
+    {
+        HandsFreeButton.IsEnabled = _handsFreeEnabled || !_isBusy;
+        HandsFreeButton.ToolTip = _handsFreeEnabled
+            ? "Turn hands-free listening off"
+            : "Listen automatically and send after a pause";
     }
 
     private void UpdateMicrophoneIcon(bool? isRecording = null, bool? isHovered = null)

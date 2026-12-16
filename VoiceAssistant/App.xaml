@@ -11,20 +11,126 @@
         <SolidColorBrush x:Key="ControlBackgroundBrush" Color="#222222" />
         <SolidColorBrush x:Key="ControlForegroundBrush" Color="#F3F4F6" />
         <SolidColorBrush x:Key="ConversationEntryBrush" Color="#303030" />
-        <SolidColorBrush x:Key="DropDownBackgroundBrush" Color="#808080" />
+        <SolidColorBrush x:Key="DropDownBackgroundBrush" Color="#CC808080" />
         <SolidColorBrush x:Key="DropDownForegroundBrush" Color="#000000" />
         <SolidColorBrush x:Key="DropDownHighlightBrush" Color="#00FF00" />
         <SolidColorBrush x:Key="DropDownHoverBrush" Color="#B7D7C2" />
         <SolidColorBrush x:Key="ReplyPlayBrush" Color="#00E676" />
         <SolidColorBrush x:Key="StopPlaybackBrush" Color="#F44336" />
+        <SolidColorBrush x:Key="StopPlaybackHoverBrush" Color="#FF6258" />
         <SolidColorBrush x:Key="VisualizerBrush" Color="#39FF14" />
         <SolidColorBrush x:Key="VisualizerBackgroundBrush" Color="#101510" />
-        <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#363636" />
+        <SolidColorBrush x:Key="HandsFreeReadyBrush" Color="#39FF14" />
+        <SolidColorBrush x:Key="HandsFreeActiveBrush" Color="#F44336" />
+        <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#CC363636" />
         <SolidColorBrush x:Key="ButtonForegroundBrush" Color="#FFFFFF" />
-        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#464646" />
-        <SolidColorBrush x:Key="ButtonPressedBrush" Color="#292929" />
-        <SolidColorBrush x:Key="DisabledControlBackgroundBrush" Color="#454545" />
+        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#CC464646" />
+        <SolidColorBrush x:Key="ButtonHoverForegroundBrush" Color="#B8B8B8" />
+        <SolidColorBrush x:Key="SendButtonForegroundBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="SendButtonHoverForegroundBrush" Color="#B8B8B8" />
+        <SolidColorBrush x:Key="ButtonPressedBrush" Color="#CC292929" />
+        <SolidColorBrush x:Key="DisabledControlBackgroundBrush" Color="#A0454545" />
         <SolidColorBrush x:Key="DisabledControlForegroundBrush" Color="#C4C9D1" />
+        <Style x:Key="ScrollBarTrackButtonStyle" TargetType="RepeatButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Border Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <RepeatButton x:Name="DecreaseButton" Grid.Row="0" Grid.Column="1"
+                                          Width="12" Height="12" Padding="0" Focusable="False"
+                                          Background="Transparent" BorderThickness="0"
+                                          Command="{x:Static ScrollBar.LineUpCommand}"
+                                          CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
+                                <Path x:Name="DecreaseArrow" Width="6" Height="6" Fill="#9A9A9A"
+                                      Data="M 0,6 L 3,0 L 6,6 Z" />
+                            </RepeatButton>
+                            <Track x:Name="PART_Track" Grid.Row="1" Grid.Column="1"
+                                   Orientation="{TemplateBinding Orientation}"
+                                   IsDirectionReversed="True"
+                                   Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                                   Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton x:Name="PageDecreaseButton"
+                                                  Style="{StaticResource ScrollBarTrackButtonStyle}"
+                                                  Command="{x:Static ScrollBar.PageUpCommand}"
+                                                  CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" />
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Focusable="False">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="{StaticResource VisualizerBrush}"
+                                                        CornerRadius="4" Margin="2,1" />
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton x:Name="PageIncreaseButton"
+                                                  Style="{StaticResource ScrollBarTrackButtonStyle}"
+                                                  Command="{x:Static ScrollBar.PageDownCommand}"
+                                                  CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" />
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                            <RepeatButton x:Name="IncreaseButton" Grid.Row="2" Grid.Column="1"
+                                          Width="12" Height="12" Padding="0" Focusable="False"
+                                          Background="Transparent" BorderThickness="0"
+                                          Command="{x:Static ScrollBar.LineDownCommand}"
+                                          CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
+                                <Path x:Name="IncreaseArrow" Width="6" Height="6" Fill="#9A9A9A"
+                                      Data="M 0,0 L 3,6 L 6,0 Z" />
+                            </RepeatButton>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter TargetName="DecreaseButton" Property="Grid.Row" Value="1" />
+                                <Setter TargetName="DecreaseButton" Property="Grid.Column" Value="0" />
+                                <Setter TargetName="DecreaseButton" Property="Command"
+                                        Value="{x:Static ScrollBar.LineLeftCommand}" />
+                                <Setter TargetName="DecreaseArrow" Property="Data" Value="M 6,0 L 0,3 L 6,6 Z" />
+                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                                <Setter TargetName="PART_Track" Property="Grid.Row" Value="1" />
+                                <Setter TargetName="PART_Track" Property="Grid.Column" Value="1" />
+                                <Setter TargetName="IncreaseButton" Property="Grid.Row" Value="1" />
+                                <Setter TargetName="IncreaseButton" Property="Grid.Column" Value="2" />
+                                <Setter TargetName="IncreaseButton" Property="Command"
+                                        Value="{x:Static ScrollBar.LineRightCommand}" />
+                                <Setter TargetName="IncreaseArrow" Property="Data" Value="M 0,0 L 6,3 L 0,6 Z" />
+                                <Setter TargetName="PageDecreaseButton" Property="Command"
+                                        Value="{x:Static ScrollBar.PageLeftCommand}" />
+                                <Setter TargetName="PageIncreaseButton" Property="Command"
+                                        Value="{x:Static ScrollBar.PageRightCommand}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Padding" Value="14,8" />
@@ -66,6 +172,36 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="TransparentSendButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource SendButtonForegroundBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource SendButtonHoverForegroundBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter Property="Foreground" Value="#999999" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource DisabledControlForegroundBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="TransparentIconButtonStyle" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Margin" Value="4,0" />
@@ -95,6 +231,54 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <Style x:Key="HandsFreeToggleButtonStyle" TargetType="ToggleButton">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource HandsFreeReadyBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="HandsFreeBorder" Background="Transparent" CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="HandsFreeBorder" Property="Opacity" Value="0.8" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="HandsFreeBorder" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource HandsFreeActiveBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StopPlaybackButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource TransparentIconButtonStyle}">
+            <Setter Property="Foreground" Value="{StaticResource StopPlaybackBrush}" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource StopPlaybackHoverBrush}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style TargetType="ComboBox">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -157,7 +341,8 @@
                                         BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                                         MinWidth="{TemplateBinding ActualWidth}"
                                         MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                                    <ScrollViewer Margin="2" SnapsToDevicePixels="True" CanContentScroll="True">
+                                    <ScrollViewer Margin="2" Background="Transparent" SnapsToDevicePixels="True"
+                                                  CanContentScroll="True">
                                         <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
                                 </Border>
@@ -211,6 +396,22 @@
             <Setter Property="Background" Value="{StaticResource DropDownBackgroundBrush}" />
             <Setter Property="Foreground" Value="{StaticResource DropDownForegroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBox">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer Background="Transparent" Padding="{TemplateBinding Padding}"
+                                          CanContentScroll="True" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"
+                                                KeyboardNavigation.DirectionalNavigation="Contained" />
+                            </ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style TargetType="ListBoxItem">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />

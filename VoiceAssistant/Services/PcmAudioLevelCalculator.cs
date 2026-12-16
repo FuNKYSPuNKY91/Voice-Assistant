@@ -4,6 +4,9 @@ namespace VoiceAssistant.Services;
 
 public static class PcmAudioLevelCalculator
 {
+    public static bool HasSpeech(ReadOnlySpan<byte> audio, int channelCount, int selectedChannelNumber) =>
+        CalculateRmsPercent(audio, channelCount, selectedChannelNumber) >= VoiceActivityDetector.SpeechThresholdPercent;
+
     public static float CalculateRmsPercent(ReadOnlySpan<byte> audio, int channelCount, int selectedChannelNumber)
     {
         if (channelCount < 1 || selectedChannelNumber < 1 || selectedChannelNumber > channelCount)

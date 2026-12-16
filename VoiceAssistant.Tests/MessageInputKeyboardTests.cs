@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -38,18 +39,19 @@ public sealed class MessageInputKeyboardTests
             try
             {
                 var input = GetNamedControl<TextBox>(window, "MessageInput");
+                var handsFreeButton = GetNamedControl<ToggleButton>(window, "HandsFreeButton");
                 var recordingButton = GetNamedControl<Button>(window, "StartRecordingButton");
                 var microphoneIcon = GetNamedControl<WpfPath>(window, "RecordingMicrophoneIcon");
                 var stopSpeakingButton = GetNamedControl<Button>(window, "StopSpeakingButton");
                 var sendButton = GetNamedControl<Button>(window, "SendButton");
                 var recordingActions = GetNamedControl<StackPanel>(window, "RecordingActions");
-                var audioLevelPanel = GetNamedControl<DockPanel>(window, "AudioLevelPanel");
                 var bottomBar = GetNamedControl<Grid>(window, "BottomBar");
                 var visualizerPanel = GetNamedControl<Border>(window, "VisualizerPanel");
                 var visualizerBars = GetNamedControl<ItemsControl>(window, "VisualizerBars");
                 var visualizerStatus = GetNamedControl<TextBlock>(window, "VisualizerStatusText");
                 var conversationItems = GetNamedControl<ItemsControl>(window, "ConversationItems");
                 var modelSelector = GetNamedControl<ComboBox>(window, "ModelSelector");
+                var microphoneSelector = GetNamedControl<ComboBox>(window, "MicrophoneSelector");
                 var refreshModelsButton = GetNamedControl<Button>(window, "RefreshModelsButton");
                 var speechEngineSelector = GetNamedControl<ComboBox>(window, "SpeechEngineSelector");
                 var voiceSelector = GetNamedControl<ListBox>(window, "VoiceSelector");
@@ -73,7 +75,12 @@ public sealed class MessageInputKeyboardTests
                 Assert.Equal("Microsoft voice", voiceLabel.Text);
                 speechEngineSelector.SelectedItem = PiperSpeechService.EngineName;
                 Assert.Equal("Piper voice", voiceLabel.Text);
-                Assert.Equal("en_US-lessac-medium", Assert.IsType<PiperVoiceModel>(voiceSelector.SelectedItem).Name);
+                Assert.Equal(PiperSpeechService.DefaultVoiceName,
+                    Assert.IsType<PiperVoiceModel>(voiceSelector.SelectedItem).Name);
+                Assert.Contains(voiceSelector.Items.Cast<PiperVoiceModel>(), voice =>
+                    voice.Name == "en_US-lessac-medium");
+                Assert.Contains(voiceSelector.Items.Cast<PiperVoiceModel>(), voice =>
+                    voice.Name == "en_US-kathleen-medium");
                 Assert.Equal(Visibility.Visible, openPiperVoicesFolderButton.Visibility);
                 speechEngineSelector.SelectedItem = WindowsSpeechService.EngineName;
                 Assert.Equal("Microsoft voice", voiceLabel.Text);
@@ -85,9 +92,21 @@ public sealed class MessageInputKeyboardTests
                 Assert.Equal(Color.FromRgb(0, 255, 0), Assert.IsType<SolidColorBrush>(input.SelectionBrush).Color);
                 Assert.Equal(Color.FromRgb(0, 255, 0), Assert.IsType<SolidColorBrush>(input.CaretBrush).Color);
                 Assert.Null(input.FocusVisualStyle);
+                Assert.Equal("Hands free", handsFreeButton.Content);
+                Assert.Equal(0, recordingActions.Children.IndexOf(handsFreeButton));
+                Assert.Equal(1, recordingActions.Children.IndexOf(recordingButton));
+                Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(handsFreeButton.Background).Color);
+                Assert.Equal("Segoe UI", handsFreeButton.FontFamily.Source);
+                Assert.Equal(Color.FromRgb(57, 255, 20),
+                    Assert.IsType<SolidColorBrush>(handsFreeButton.Foreground).Color);
+                handsFreeButton.IsChecked = true;
+                Assert.Equal(Color.FromRgb(244, 67, 54),
+                    Assert.IsType<SolidColorBrush>(handsFreeButton.Foreground).Color);
+                handsFreeButton.IsChecked = false;
                 Assert.IsType<WpfPath>(recordingButton.Content);
                 themeToggle.IsChecked = true;
                 Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(microphoneIcon.Fill).Color);
+                Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(sendButton.Foreground).Color);
                 Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(recordingButton.Background).Color);
                 Assert.Null(recordingButton.FocusVisualStyle);
                 recordingButton.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
@@ -101,6 +120,7 @@ public sealed class MessageInputKeyboardTests
                 });
                 themeToggle.IsChecked = false;
                 Assert.Equal(Colors.Black, Assert.IsType<SolidColorBrush>(microphoneIcon.Fill).Color);
+                Assert.Equal(Colors.Black, Assert.IsType<SolidColorBrush>(sendButton.Foreground).Color);
                 recordingButton.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
                 {
                     RoutedEvent = UIElement.MouseEnterEvent
@@ -116,27 +136,62 @@ public sealed class MessageInputKeyboardTests
                 Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(stopSpeakingButton.Background).Color);
                 Assert.Null(stopSpeakingButton.FocusVisualStyle);
                 Assert.Equal(Color.FromRgb(244, 67, 54),
-                    Assert.IsType<SolidColorBrush>(Assert.IsType<WpfRectangle>(stopSpeakingButton.Content).Fill).Color);
+                    Assert.IsType<SolidColorBrush>(stopSpeakingButton.Foreground).Color);
+                var stopHoverTrigger = Assert.Single(stopSpeakingButton.Style.Triggers.OfType<Trigger>());
+                Assert.Equal(UIElement.IsMouseOverProperty, stopHoverTrigger.Property);
+                Assert.Equal(Color.FromRgb(255, 98, 88), Assert.IsType<SolidColorBrush>(
+                    Assert.Single(stopHoverTrigger.Setters.OfType<Setter>()).Value).Color);
                 Assert.False(stopSpeakingButton.IsEnabled);
-                Assert.Equal(HorizontalAlignment.Right, audioLevelPanel.HorizontalAlignment);
-                Assert.Equal(1, recordingActions.Children.IndexOf(recordingButton) - recordingActions.Children.IndexOf(visualizerPanel));
+                Assert.Equal(1, recordingActions.Children.IndexOf(recordingButton));
+                Assert.Equal(3, recordingActions.Children.IndexOf(sendButton));
                 Assert.Equal(220, visualizerPanel.Width);
                 Assert.Equal(40, visualizerPanel.Height);
                 Assert.Equal(3, Grid.GetRow(input));
                 Assert.Equal(4, Grid.GetRow(bottomBar));
                 Assert.Equal(0, Grid.GetRow(recordingActions));
-                Assert.Equal(1, Grid.GetRow(audioLevelPanel));
-                Assert.Equal(1, Grid.GetColumn(audioLevelPanel));
+                Assert.Equal(1, Grid.GetRow(visualizerPanel));
+                Assert.Equal(1, Grid.GetColumn(visualizerPanel));
                 Assert.Equal(1, Grid.GetRow(status));
                 Assert.Equal(0, Grid.GetColumn(status));
+                Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(sendButton.Background).Color);
+                var sendHoverTrigger = Assert.Single(sendButton.Template.Triggers.OfType<Trigger>(), trigger =>
+                    trigger.Property == UIElement.IsMouseOverProperty);
+                var sendHoverForeground = Assert.IsType<DynamicResourceExtension>(
+                    Assert.Single(sendHoverTrigger.Setters.OfType<Setter>()).Value);
+                Assert.Equal("SendButtonHoverForegroundBrush", sendHoverForeground.ResourceKey);
+                Assert.Equal(Color.FromRgb(184, 184, 184), Assert.IsType<SolidColorBrush>(
+                    Application.Current.Resources[sendHoverForeground.ResourceKey]).Color);
+                Assert.Equal(204, Assert.IsType<SolidColorBrush>(microphoneSelector.Background).Color.A);
+                Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(voiceSelector.Background).Color);
+                Assert.Equal(new Thickness(0), voiceSelector.BorderThickness);
+                Assert.Equal(204, Assert.IsType<SolidColorBrush>(Application.Current.Resources["ButtonBackgroundBrush"]).Color.A);
+                var voiceListTemplate = Assert.IsType<ControlTemplate>(voiceSelector.Template);
+                var voiceListRoot = Assert.IsType<Border>(voiceListTemplate.LoadContent());
+                var voiceScrollViewer = Assert.IsType<ScrollViewer>(voiceListRoot.Child);
+                Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(voiceScrollViewer.Background).Color);
+                Assert.Equal(ScrollBarVisibility.Auto, ScrollViewer.GetVerticalScrollBarVisibility(voiceScrollViewer));
+                var scrollBarStyle = Assert.IsType<Style>(Application.Current.Resources[typeof(ScrollBar)]);
+                var scrollBarBorderThickness = Assert.Single(scrollBarStyle.Setters.OfType<Setter>(), setter =>
+                    setter.Property == Control.BorderThicknessProperty);
+                Assert.Equal(new Thickness(0), scrollBarBorderThickness.Value);
+                var scrollBarTemplateSetter = Assert.Single(scrollBarStyle.Setters.OfType<Setter>(), setter =>
+                    setter.Property == Control.TemplateProperty);
+                var scrollBarTemplate = Assert.IsType<ControlTemplate>(scrollBarTemplateSetter.Value);
+                var scrollBarRoot = Assert.IsType<Grid>(scrollBarTemplate.LoadContent());
+                Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(scrollBarRoot.Background).Color);
+                Assert.Null(window.GetType().GetField("AudioLevelPanel", BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.Null(window.GetType().GetField("AudioLevelBar", BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.Null(window.GetType().GetField("AudioLevelText", BindingFlags.Instance | BindingFlags.NonPublic));
                 Assert.Equal(0, Grid.GetRow(ufoViewport));
-                Assert.Equal(1, Grid.GetColumn(ufoViewport));
+                Assert.Equal(0, Grid.GetColumn(ufoViewport));
                 Assert.Equal(HorizontalAlignment.Center, ufoViewport.HorizontalAlignment);
-                Assert.Equal(280, ufoViewport.Width);
-                Assert.Equal(145, ufoViewport.Height);
+                Assert.Equal(150, ufoViewport.Width);
+                Assert.Equal(100, ufoViewport.Height);
                 var ufoHeaderGrid = Assert.IsType<Grid>(ufoViewport.Parent);
                 Assert.Equal(3, ufoHeaderGrid.ColumnDefinitions.Count);
-                Assert.Equal(ufoHeaderGrid.ColumnDefinitions[0].Width, ufoHeaderGrid.ColumnDefinitions[2].Width);
+                Assert.Equal(GridLength.Auto, ufoHeaderGrid.ColumnDefinitions[0].Width);
+                Assert.Equal(new GridLength(1, GridUnitType.Star), ufoHeaderGrid.ColumnDefinitions[1].Width);
+                Assert.Equal(GridLength.Auto, ufoHeaderGrid.ColumnDefinitions[2].Width);
                 var ufoCamera = Assert.IsType<OrthographicCamera>(ufoViewport.Camera);
                 Assert.Equal(4, ufoCamera.Width);
                 Assert.True(ufoCamera.Width > 2 * 1.105 * 1.25);

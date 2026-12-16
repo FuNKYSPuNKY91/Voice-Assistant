@@ -8,34 +8,40 @@ namespace VoiceAssistant.Services;
 public sealed class PiperSpeechService
 {
     public const string EngineName = "Piper";
+    public const string DefaultVoiceName = "en_US-joe-medium";
 
     private readonly string? _executablePath;
 
-    public PiperSpeechService(string? voicesDirectory = null, string? executablePath = null)
+    public PiperSpeechService(string? voicesDirectory = null, string? executablePath = null,
+        string? bundledVoicesDirectory = null)
     {
         VoicesDirectory = voicesDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "VoiceAssistant",
             "Piper",
             "voices");
+        BundledVoicesDirectory = bundledVoicesDirectory ?? Path.Combine(AppContext.BaseDirectory, "Piper", "voices");
         _executablePath = executablePath ?? FindExecutable(VoicesDirectory);
     }
 
     public string VoicesDirectory { get; }
 
+    public string BundledVoicesDirectory { get; }
+
     public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
 
     public IReadOnlyList<PiperVoiceModel> GetInstalledVoices()
     {
-        if (!Directory.Exists(VoicesDirectory))
-        {
-            return [];
-        }
-
-        return Directory.EnumerateFiles(VoicesDirectory, "*.onnx", SearchOption.TopDirectoryOnly)
+        return new[] { VoicesDirectory, BundledVoicesDirectory }
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(Directory.Exists)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.onnx", SearchOption.TopDirectoryOnly))
             .Where(modelPath => File.Exists(modelPath + ".json"))
             .Select(modelPath => new PiperVoiceModel(Path.GetFileNameWithoutExtension(modelPath), modelPath))
-            .OrderBy(voice => voice.Name, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(voice => voice.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(voices => voices.First())
+            .OrderBy(voice => voice.Name.Equals(DefaultVoiceName, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(voice => voice.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
 

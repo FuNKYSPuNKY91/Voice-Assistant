@@ -20,11 +20,11 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,16">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock TextWrapping="NoWrap">
                     <Run FontSize="26" FontWeight="SemiBold" Text="Moscovium" />
                     <Run FontSize="26" Foreground="LawnGreen" Text="VA" />
@@ -32,7 +32,7 @@
                 <TextBlock Margin="0,5,0,0" Foreground="{DynamicResource SecondaryTextBrush}"
                            Text="Private, local conversations powered by Ollama." />
             </StackPanel>
-            <Viewport3D x:Name="UfoViewport" Grid.Column="1" Width="280" Height="145"
+            <Viewport3D x:Name="UfoViewport" Grid.Column="0" Width="150" Height="100"
                         HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True"
                         IsHitTestVisible="False">
                 <Viewport3D.Camera>
@@ -78,7 +78,9 @@
                           SelectionChanged="SpeechEngineSelector_SelectionChanged" />
                 <TextBlock x:Name="VoiceLabel" VerticalAlignment="Top" Margin="0,6,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Microsoft voice" />
-                <ListBox x:Name="VoiceSelector" Width="260" Height="76" SelectionMode="Single"
+                <ListBox x:Name="VoiceSelector" Width="260" Height="76" Background="Transparent"
+                         BorderThickness="0"
+                         SelectionMode="Single"
                          SelectionChanged="VoiceSelector_SelectionChanged" />
                 <StackPanel Margin="8,0,0,0">
                     <Button x:Name="RefreshVoicesButton" Content="Refresh voices" Click="RefreshVoices_Click" />
@@ -149,28 +151,10 @@
                        TextWrapping="Wrap" />
             <StackPanel x:Name="RecordingActions" Grid.Row="0" Grid.Column="1" Margin="0,0,0,4"
                         HorizontalAlignment="Right" Orientation="Horizontal">
-                <Border x:Name="VisualizerPanel" Width="220" Height="40" Margin="0,0,8,0" Padding="6,4"
-                        Background="{StaticResource VisualizerBackgroundBrush}"
-                        BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1" CornerRadius="5">
-                    <DockPanel LastChildFill="True">
-                        <TextBlock x:Name="VisualizerStatusText" Width="76" VerticalAlignment="Center"
-                                   FontSize="10" FontWeight="Bold" Foreground="{StaticResource VisualizerBrush}"
-                                   Text="READY" />
-                        <ItemsControl x:Name="VisualizerBars" Height="28" VerticalAlignment="Center">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <UniformGrid Rows="1" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Rectangle Height="{Binding}" Margin="1,0" RadiusX="2" RadiusY="2"
-                                               Fill="{StaticResource VisualizerBrush}" VerticalAlignment="Center" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </DockPanel>
-                </Border>
+                <ToggleButton x:Name="HandsFreeButton" Content="Hands free" MinWidth="100" Height="44"
+                              Style="{StaticResource HandsFreeToggleButtonStyle}"
+                              ToolTip="Enable hands-free listening" AutomationProperties.Name="Hands-free mode"
+                              Click="HandsFreeButton_Click" />
                 <Button x:Name="StartRecordingButton" Width="48" Height="44" MinHeight="0" Padding="0"
                         Style="{StaticResource TransparentIconButtonStyle}"
                         ToolTip="Start recording" AutomationProperties.Name="Toggle microphone recording"
@@ -180,20 +164,38 @@
                           Data="M12,14 C13.66,14 15,12.66 15,11 L15,5 C15,3.34 13.66,2 12,2 C10.34,2 9,3.34 9,5 L9,11 C9,12.66 10.34,14 12,14 Z M19,11 L17,11 C17,13.76 14.76,16 12,16 C9.24,16 7,13.76 7,11 L5,11 C5,14.53 7.61,17.43 11,17.92 L11,21 L13,21 L13,17.92 C16.39,17.43 19,14.53 19,11 Z" />
                 </Button>
                 <Button x:Name="StopSpeakingButton" Width="48" Height="44" MinHeight="0" Padding="0"
-                        Style="{StaticResource TransparentIconButtonStyle}" IsEnabled="False"
+                        Style="{StaticResource StopPlaybackButtonStyle}" IsEnabled="False"
                         ToolTip="Stop speaking" AutomationProperties.Name="Stop speaking"
                         Click="StopSpeaking_Click">
-                    <Rectangle Width="17" Height="17" Fill="{StaticResource StopPlaybackBrush}" />
+                    <Rectangle x:Name="StopSpeakingIcon" Width="17" Height="17"
+                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
                 </Button>
-                <Button x:Name="SendButton" Content="Send" Click="SendButton_Click" />
+                <Button x:Name="SendButton" Content="Send" Style="{StaticResource TransparentSendButtonStyle}"
+                        Click="SendButton_Click" />
             </StackPanel>
-            <DockPanel x:Name="AudioLevelPanel" Grid.Row="1" Grid.Column="1" Margin="4,0,4,0"
-                       HorizontalAlignment="Right" LastChildFill="False">
-                <TextBlock x:Name="AudioLevelText" Width="112" VerticalAlignment="Center"
-                           Foreground="{DynamicResource SecondaryTextBrush}" Text="Mic level: 0%" />
-                <ProgressBar x:Name="AudioLevelBar" Width="220" Height="12" Minimum="0" Maximum="100"
-                             VerticalAlignment="Center" AutomationProperties.Name="Microphone input level" />
-            </DockPanel>
+            <Border x:Name="VisualizerPanel" Grid.Row="1" Grid.Column="1" Width="220" Height="40"
+                    Margin="4,0,4,0" Padding="6,4" HorizontalAlignment="Right"
+                    Background="{StaticResource VisualizerBackgroundBrush}"
+                    BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1" CornerRadius="5">
+                <DockPanel LastChildFill="True">
+                    <TextBlock x:Name="VisualizerStatusText" Width="76" VerticalAlignment="Center"
+                               FontSize="10" FontWeight="Bold" Foreground="{StaticResource VisualizerBrush}"
+                               Text="READY" />
+                    <ItemsControl x:Name="VisualizerBars" Height="28" VerticalAlignment="Center">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Rows="1" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Rectangle Height="{Binding}" Margin="1,0" RadiusX="2" RadiusY="2"
+                                           Fill="{StaticResource VisualizerBrush}" VerticalAlignment="Center" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+            </Border>
         </Grid>
     </Grid>
 </Window>

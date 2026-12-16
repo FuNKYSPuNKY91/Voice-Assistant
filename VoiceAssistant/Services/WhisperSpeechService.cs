@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using NAudio.Wave;
 using Whisper.net;
 using Whisper.net.Ggml;
 
@@ -63,6 +64,11 @@ public sealed class WhisperSpeechService
 
     public async Task<string> TranscribeAsync(byte[] waveAudio, CancellationToken cancellationToken = default)
     {
+        if (!ContainsSpeech(waveAudio))
+        {
+            throw new InvalidOperationException("No speech was detected in the recording. Please try again.");
+        }
+
         if (!IsModelAvailable)
         {
             throw new InvalidOperationException(
@@ -88,5 +94,31 @@ public sealed class WhisperSpeechService
         }
 
         return result;
+    }
+
+    private static bool ContainsSpeech(byte[] waveAudio)
+    {
+        using var waveStream = new MemoryStream(waveAudio, false);
+        using var reader = new WaveFileReader(waveStream);
+        if (reader.WaveFormat.Encoding != WaveFormatEncoding.Pcm || reader.WaveFormat.BitsPerSample != 16)
+        {
+            throw new InvalidOperationException("The recording audio format isn't supported.");
+        }
+
+        var pcmAudio = new byte[checked((int)reader.Length)];
+        var bytesRead = 0;
+        while (bytesRead < pcmAudio.Length)
+        {
+            var read = reader.Read(pcmAudio, bytesRead, pcmAudio.Length - bytesRead);
+            if (read == 0)
+            {
+                break;
+            }
+
+            bytesRead += read;
+        }
+
+        return PcmAudioLevelCalculator.HasSpeech(
+            pcmAudio.AsSpan(0, bytesRead), reader.WaveFormat.Channels, 1);
     }
 }

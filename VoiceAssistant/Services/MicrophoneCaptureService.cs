@@ -12,6 +12,7 @@ public sealed class MicrophoneCaptureService : IDisposable
     private Exception? _captureFailure;
     private int _captureChannelCount;
     private int _selectedChannelNumber;
+    private readonly object _bufferLock = new();
 
     public static IReadOnlyList<MicrophoneDevice> GetInputDevices()
     {
@@ -28,6 +29,20 @@ public sealed class MicrophoneCaptureService : IDisposable
     public bool IsRecording => _waveIn is not null;
 
     public event Action<float>? InputLevelChanged;
+
+    public void ClearRecordingBuffer()
+    {
+        lock (_bufferLock)
+        {
+            if (_buffer is null)
+            {
+                return;
+            }
+
+            _buffer.SetLength(0);
+            _buffer.Position = 0;
+        }
+    }
 
     public void StartRecording(int deviceNumber, int channelNumber)
     {
@@ -85,7 +100,12 @@ public sealed class MicrophoneCaptureService : IDisposable
                 throw new InvalidOperationException("Could not save microphone audio.", _captureFailure);
             }
 
-            var rawAudio = _buffer!.ToArray();
+            byte[] rawAudio;
+            lock (_bufferLock)
+            {
+                rawAudio = _buffer!.ToArray();
+            }
+
             var selectedChannelAudio = PcmChannelExtractor.ExtractChannel([rawAudio], _captureChannelCount, _selectedChannelNumber);
             using var output = new MemoryStream();
             using (var writer = new WaveFileWriter(output, new WaveFormat(16000, 16, 1)))
@@ -107,7 +127,10 @@ public sealed class MicrophoneCaptureService : IDisposable
     {
         try
         {
-            _buffer?.Write(eventArgs.Buffer, 0, eventArgs.BytesRecorded);
+            lock (_bufferLock)
+            {
+                _buffer?.Write(eventArgs.Buffer, 0, eventArgs.BytesRecorded);
+            }
             var level = PcmAudioLevelCalculator.CalculateRmsPercent(
                 eventArgs.Buffer.AsSpan(0, eventArgs.BytesRecorded),
                 _captureChannelCount,
@@ -133,8 +156,11 @@ public sealed class MicrophoneCaptureService : IDisposable
             _waveIn = null;
         }
 
-        _buffer?.Dispose();
-        _buffer = null;
+        lock (_bufferLock)
+        {
+            _buffer?.Dispose();
+            _buffer = null;
+        }
         _recordingStopped = null;
         _captureChannelCount = 0;
         _selectedChannelNumber = 0;
