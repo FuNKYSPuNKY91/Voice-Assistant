@@ -49,6 +49,11 @@ public sealed class PiperSpeechService
     {
         ArgumentNullException.ThrowIfNull(voice);
         cancellationToken.ThrowIfCancellationRequested();
+        text = SpeechTextFormatter.FormatForSpeech(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
 
         if (!IsAvailable)
         {

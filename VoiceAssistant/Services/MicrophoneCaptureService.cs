@@ -7,12 +7,11 @@ namespace VoiceAssistant.Services;
 public sealed class MicrophoneCaptureService : IDisposable
 {
     private WaveInEvent? _waveIn;
-    private MemoryStream? _buffer;
+    private PcmRecordingBuffer? _buffer;
     private TaskCompletionSource<Exception?>? _recordingStopped;
     private Exception? _captureFailure;
     private int _captureChannelCount;
     private int _selectedChannelNumber;
-    private readonly object _bufferLock = new();
 
     public static IReadOnlyList<MicrophoneDevice> GetInputDevices()
     {
@@ -32,16 +31,19 @@ public sealed class MicrophoneCaptureService : IDisposable
 
     public void ClearRecordingBuffer()
     {
-        lock (_bufferLock)
-        {
-            if (_buffer is null)
-            {
-                return;
-            }
+        _buffer?.Clear();
+    }
 
-            _buffer.SetLength(0);
-            _buffer.Position = 0;
+    public void RetainRecentRecordingAudio(TimeSpan duration)
+    {
+        if (_buffer is null)
+        {
+            return;
         }
+
+        var channelCount = _captureChannelCount;
+        var bytesToRetain = Math.Max(0, (int)(duration.TotalSeconds * 16000 * sizeof(short) * channelCount));
+        _buffer.RetainLast(bytesToRetain, sizeof(short) * channelCount);
     }
 
     public void StartRecording(int deviceNumber, int channelNumber)
@@ -57,7 +59,7 @@ public sealed class MicrophoneCaptureService : IDisposable
             throw new InvalidOperationException($"Input {channelNumber} is not available on this microphone.");
         }
 
-        _buffer = new MemoryStream();
+        _buffer = new PcmRecordingBuffer();
         _recordingStopped = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _captureFailure = null;
         _captureChannelCount = channelCount;
@@ -100,25 +102,27 @@ public sealed class MicrophoneCaptureService : IDisposable
                 throw new InvalidOperationException("Could not save microphone audio.", _captureFailure);
             }
 
-            byte[] rawAudio;
-            lock (_bufferLock)
-            {
-                rawAudio = _buffer!.ToArray();
-            }
-
-            var selectedChannelAudio = PcmChannelExtractor.ExtractChannel([rawAudio], _captureChannelCount, _selectedChannelNumber);
-            using var output = new MemoryStream();
-            using (var writer = new WaveFileWriter(output, new WaveFormat(16000, 16, 1)))
-            {
-                writer.Write(selectedChannelAudio, 0, selectedChannelAudio.Length);
-            }
-
-            return output.ToArray();
+            return CreateSpeechWave(_buffer!.TakeSegment());
         }
         finally
         {
             Cleanup();
         }
+    }
+
+    public byte[] CaptureRecordingSegment()
+    {
+        if (_waveIn is null || _buffer is null)
+        {
+            throw new InvalidOperationException("No microphone recording is in progress.");
+        }
+
+        if (_captureFailure is not null)
+        {
+            throw new InvalidOperationException("Could not capture microphone audio.", _captureFailure);
+        }
+
+        return CreateSpeechWave(_buffer.TakeSegment());
     }
 
     public void Dispose() => Cleanup();
@@ -127,10 +131,7 @@ public sealed class MicrophoneCaptureService : IDisposable
     {
         try
         {
-            lock (_bufferLock)
-            {
-                _buffer?.Write(eventArgs.Buffer, 0, eventArgs.BytesRecorded);
-            }
+            _buffer?.Append(eventArgs.Buffer, 0, eventArgs.BytesRecorded);
             var level = PcmAudioLevelCalculator.CalculateRmsPercent(
                 eventArgs.Buffer.AsSpan(0, eventArgs.BytesRecorded),
                 _captureChannelCount,
@@ -156,13 +157,22 @@ public sealed class MicrophoneCaptureService : IDisposable
             _waveIn = null;
         }
 
-        lock (_bufferLock)
-        {
-            _buffer?.Dispose();
-            _buffer = null;
-        }
+        _buffer?.Dispose();
+        _buffer = null;
         _recordingStopped = null;
         _captureChannelCount = 0;
         _selectedChannelNumber = 0;
+    }
+
+    private byte[] CreateSpeechWave(byte[] rawAudio)
+    {
+        var selectedChannelAudio = PcmChannelExtractor.ExtractChannel([rawAudio], _captureChannelCount, _selectedChannelNumber);
+        using var output = new MemoryStream();
+        using (var writer = new WaveFileWriter(output, new WaveFormat(16000, 16, 1)))
+        {
+            writer.Write(selectedChannelAudio, 0, selectedChannelAudio.Length);
+        }
+
+        return output.ToArray();
     }
 }

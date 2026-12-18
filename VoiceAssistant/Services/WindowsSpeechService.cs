@@ -20,6 +20,12 @@ public sealed class WindowsSpeechService
     public async Task SpeakAsync(string text, string? voiceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        text = SpeechTextFormatter.FormatForSpeech(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
         using var synthesizer = new SpeechSynthesizer();
         if (!string.IsNullOrWhiteSpace(voiceName))
         {

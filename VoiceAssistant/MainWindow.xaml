@@ -31,6 +31,30 @@
                 </TextBlock>
                 <TextBlock Margin="0,5,0,0" Foreground="{DynamicResource SecondaryTextBrush}"
                            Text="Private, local conversations powered by Ollama." />
+                <StackPanel x:Name="ModelLoadPanel" Margin="0,6,0,0" HorizontalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Button x:Name="LoadModelButton" Content="Load model" IsEnabled="False"
+                                Click="LoadModel_Click" />
+                        <ProgressBar x:Name="ModelLoadProgressBar" Width="180" Height="12" Margin="12,0,0,0"
+                                     VerticalAlignment="Center" IsIndeterminate="True" Visibility="Collapsed"
+                                     Foreground="{DynamicResource VisualizerBrush}"
+                                     Background="{DynamicResource ControlBackgroundBrush}" />
+                    </StackPanel>
+                    <TextBlock x:Name="ModelLoadStatusText" Margin="0,4,0,0"
+                               Foreground="{DynamicResource SecondaryTextBrush}" TextAlignment="Center"
+                               TextWrapping="Wrap" Visibility="Collapsed" />
+                </StackPanel>
+                <Button x:Name="SettingsToggleButton" Width="48" Height="32" Margin="0,6,0,0" Padding="4"
+                        HorizontalAlignment="Left" Style="{StaticResource TransparentIconButtonStyle}"
+                        ToolTip="Collapse settings" AutomationProperties.Name="Collapse settings"
+                        Click="SettingsToggle_Click">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Margin="0,0,6,0" FontFamily="Segoe UI Symbol" FontSize="20"
+                                   Foreground="{DynamicResource PrimaryTextBrush}" Text="⚙" />
+                        <Path x:Name="SettingsExpandArrow" Width="9" Height="9" Stretch="Fill"
+                              Fill="{DynamicResource PrimaryTextBrush}" Data="M 0,0 L 10,0 L 5,6 Z" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
             <Viewport3D x:Name="UfoViewport" Grid.Column="0" Width="150" Height="100"
                         HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True"
@@ -45,8 +69,10 @@
                       Checked="ThemeToggle_Changed" Unchecked="ThemeToggle_Changed" />
         </Grid>
 
-        <Grid Grid.Row="1" Margin="0,0,0,12">
+        <Grid x:Name="SettingsPanel" Grid.Row="1" Margin="0,0,0,12">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -66,11 +92,23 @@
             <DockPanel Grid.Row="1" Margin="0,0,0,12" LastChildFill="False">
                 <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Ollama model" />
-                <ComboBox x:Name="ModelSelector" Width="260" Height="34" VerticalContentAlignment="Center" />
+                <ComboBox x:Name="ModelSelector" Width="260" Height="34" VerticalContentAlignment="Center"
+                          SelectionChanged="ModelSelector_SelectionChanged" />
                 <Button x:Name="RefreshModelsButton" Content="Refresh models" Click="RefreshModels_Click" />
             </DockPanel>
 
             <DockPanel Grid.Row="2" Margin="0,0,0,12" LastChildFill="False">
+                <CheckBox x:Name="WorkspaceModeToggle" Margin="0,0,14,0" VerticalAlignment="Center"
+                          Foreground="{DynamicResource PrimaryTextBrush}" Content="Workspace mode"
+                          ToolTip="When enabled, file tools are restricted to the selected folder."
+                          Checked="WorkspaceMode_Changed" Unchecked="WorkspaceMode_Changed" />
+                <Button x:Name="ChooseWorkspaceButton" Content="Choose folder" Click="ChooseWorkspace_Click" />
+                <TextBlock x:Name="WorkspaceText" Width="500" Margin="10,0,0,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource SecondaryTextBrush}" Text="No workspace folder selected"
+                           TextTrimming="CharacterEllipsis" ToolTip="No workspace folder selected" />
+            </DockPanel>
+
+            <DockPanel Grid.Row="3" Margin="0,0,0,12" LastChildFill="False">
                 <TextBlock VerticalAlignment="Top" Margin="0,6,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Speech engine" />
                 <ComboBox x:Name="SpeechEngineSelector" Width="140" Height="34" Margin="0,0,12,0"
@@ -88,6 +126,13 @@
                             Click="OpenPiperVoicesFolder_Click" Visibility="Collapsed" />
                 </StackPanel>
             </DockPanel>
+
+            <DockPanel Grid.Row="4" Margin="0,0,0,12" LastChildFill="False">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}" Text="Wake word" />
+                <TextBox x:Name="WakeWordInput" Width="220" Height="34" VerticalContentAlignment="Center"
+                         ToolTip="Hands-free mode checks for this phrase after you pause speaking." />
+            </DockPanel>
         </Grid>
 
         <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
@@ -103,9 +148,14 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <TextBlock FontSize="15" Foreground="{DynamicResource PrimaryTextBrush}"
                                                TextWrapping="Wrap" Text="{Binding Content}" />
-                                    <Button Grid.Column="1" Width="32" Height="32" MinHeight="0" Padding="0"
+                                    <Button Grid.Row="0" Grid.Column="1" Width="32" Height="32" MinHeight="0" Padding="0"
                                             ToolTip="Play this reply" AutomationProperties.Name="Play this reply"
                                             Tag="{Binding SpeechText}" Click="ReplayReply_Click">
                                         <Button.Style>
@@ -113,9 +163,13 @@
                                                    BasedOn="{StaticResource TransparentIconButtonStyle}">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Role}" Value="assistant">
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Role}" Value="assistant" />
+                                                            <Condition Binding="{Binding HasSpeechText}" Value="True" />
+                                                        </MultiDataTrigger.Conditions>
                                                         <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
+                                                    </MultiDataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </Button.Style>
@@ -123,6 +177,39 @@
                                               Fill="{StaticResource ReplyPlayBrush}"
                                               Data="M2,1 L21,12 L2,23 Z" />
                                     </Button>
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0" FontSize="11"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               Text="{Binding TokensPerSecondText}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasTokensPerSecond}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Margin="0,10,0,0"
+                                                Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsApprovalPending}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <Button Content="Approve once" MinWidth="110" Margin="0,0,8,0"
+                                                AutomationProperties.Name="Approve tool once"
+                                                Click="ApproveTool_Click" />
+                                        <Button Content="Deny" MinWidth="80"
+                                                AutomationProperties.Name="Deny tool request"
+                                                Click="DenyTool_Click" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                         </DataTemplate>
@@ -145,8 +232,8 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TextBlock x:Name="StatusText" Grid.Row="1" MinHeight="22" VerticalAlignment="Center"
-                       Foreground="{DynamicResource SecondaryTextBrush}"
+            <TextBlock x:Name="StatusText" Grid.Row="1" Grid.Column="0" MinHeight="22" Margin="0,0,8,0"
+                       VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}"
                        Text="Choose a microphone, or type a message. Audio and chat stay on this PC."
                        TextWrapping="Wrap" />
             <StackPanel x:Name="RecordingActions" Grid.Row="0" Grid.Column="1" Margin="0,0,0,4"

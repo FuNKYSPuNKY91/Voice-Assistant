@@ -56,6 +56,6 @@ C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-win
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\Piper\voices\en_US-kathleen-medium.onnx.json
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\Piper\voices\README.md
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\obj\Debug\net9.0-windows\VoiceAssistant_Content.g.cs
-C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\VoiceAssistant.runtimeconfig.dev.json
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\NAudio.Asio.dll
 C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\NAudio.WinForms.dll
+C:\Users\David\RiderProjects\Voice Assistant\VoiceAssistant\bin\Debug\net9.0-windows\VoiceAssistant.runtimeconfig.dev.json
