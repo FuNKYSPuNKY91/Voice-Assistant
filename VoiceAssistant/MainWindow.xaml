@@ -24,14 +24,37 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                <TextBlock TextWrapping="NoWrap">
-                    <Run FontSize="26" FontWeight="SemiBold" Text="Moscovium" />
-                    <Run FontSize="26" Foreground="LawnGreen" Text="VA" />
-                </TextBlock>
-                <TextBlock Margin="0,5,0,0" Foreground="{DynamicResource SecondaryTextBrush}"
-                           Text="Private, local conversations powered by Ollama." />
-                <StackPanel x:Name="ModelLoadPanel" Margin="0,6,0,0" HorizontalAlignment="Center">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Viewport3D x:Name="UfoViewport" Width="150" Height="100"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True"
+                            IsHitTestVisible="False">
+                    <Viewport3D.Camera>
+                        <OrthographicCamera Position="0,1.25,3.4" LookDirection="0,-1.25,-3.4"
+                                            UpDirection="0,1,0" Width="4" />
+                    </Viewport3D.Camera>
+                </Viewport3D>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock TextWrapping="NoWrap">
+                        <Run FontSize="26" FontWeight="SemiBold" Text="Moscovium" />
+                        <Run FontSize="26" Foreground="LawnGreen" Text="VA" />
+                    </TextBlock>
+                    <TextBlock Margin="0,5,0,0" Foreground="{DynamicResource SecondaryTextBrush}"
+                               Text="Private, local conversations with your models." />
+                    <Button x:Name="SettingsToggleButton" Width="48" Height="32" Margin="0,6,0,0" Padding="4"
+                            HorizontalAlignment="Left" Style="{StaticResource TransparentIconButtonStyle}"
+                            ToolTip="Collapse settings" AutomationProperties.Name="Collapse settings"
+                            Click="SettingsToggle_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Margin="0,0,6,0" FontFamily="Segoe UI Symbol" FontSize="20"
+                                       Foreground="{DynamicResource PrimaryTextBrush}" Text="⚙" />
+                            <Path x:Name="SettingsExpandArrow" Width="9" Height="9" Stretch="Fill"
+                                  Fill="{DynamicResource PrimaryTextBrush}" Data="M 0,0 L 10,0 L 5,6 Z" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <StackPanel x:Name="ModelLoadPanel" HorizontalAlignment="Center">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                         <Button x:Name="LoadModelButton" Content="Load model" IsEnabled="False"
                                 Click="LoadModel_Click" />
@@ -44,26 +67,7 @@
                                Foreground="{DynamicResource SecondaryTextBrush}" TextAlignment="Center"
                                TextWrapping="Wrap" Visibility="Collapsed" />
                 </StackPanel>
-                <Button x:Name="SettingsToggleButton" Width="48" Height="32" Margin="0,6,0,0" Padding="4"
-                        HorizontalAlignment="Left" Style="{StaticResource TransparentIconButtonStyle}"
-                        ToolTip="Collapse settings" AutomationProperties.Name="Collapse settings"
-                        Click="SettingsToggle_Click">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Margin="0,0,6,0" FontFamily="Segoe UI Symbol" FontSize="20"
-                                   Foreground="{DynamicResource PrimaryTextBrush}" Text="⚙" />
-                        <Path x:Name="SettingsExpandArrow" Width="9" Height="9" Stretch="Fill"
-                              Fill="{DynamicResource PrimaryTextBrush}" Data="M 0,0 L 10,0 L 5,6 Z" />
-                    </StackPanel>
-                </Button>
             </StackPanel>
-            <Viewport3D x:Name="UfoViewport" Grid.Column="0" Width="150" Height="100"
-                        HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True"
-                        IsHitTestVisible="False">
-                <Viewport3D.Camera>
-                    <OrthographicCamera Position="0,1.25,3.4" LookDirection="0,-1.25,-3.4"
-                                        UpDirection="0,1,0" Width="4" />
-                </Viewport3D.Camera>
-            </Viewport3D>
             <CheckBox x:Name="ThemeToggle" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
                       Foreground="{DynamicResource PrimaryTextBrush}" Content="Dark mode"
                       Checked="ThemeToggle_Changed" Unchecked="ThemeToggle_Changed" />
@@ -76,9 +80,18 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="False">
+            <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="False">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}" Text="Model provider" />
+                <ComboBox x:Name="ModelProviderSelector" Width="160" Height="34" VerticalContentAlignment="Center"
+                          SelectionChanged="ModelProviderSelector_SelectionChanged" />
+            </DockPanel>
+
+            <DockPanel Grid.Row="1" Margin="0,0,0,14" LastChildFill="False">
                 <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Microphone" />
                 <ComboBox x:Name="MicrophoneSelector" Width="260" Height="34" VerticalContentAlignment="Center"
@@ -89,15 +102,27 @@
                 <Button x:Name="RefreshMicrophonesButton" Content="Refresh" Click="RefreshMicrophones_Click" />
             </DockPanel>
 
-            <DockPanel Grid.Row="1" Margin="0,0,0,12" LastChildFill="False">
-                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+            <DockPanel Grid.Row="2" Margin="0,0,0,12" LastChildFill="False">
+                <TextBlock x:Name="ModelLabel" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Ollama model" />
                 <ComboBox x:Name="ModelSelector" Width="260" Height="34" VerticalContentAlignment="Center"
                           SelectionChanged="ModelSelector_SelectionChanged" />
                 <Button x:Name="RefreshModelsButton" Content="Refresh models" Click="RefreshModels_Click" />
             </DockPanel>
 
-            <DockPanel Grid.Row="2" Margin="0,0,0,12" LastChildFill="False">
+            <DockPanel x:Name="GpuOffloadPanel" Grid.Row="3" Margin="0,0,0,12" LastChildFill="False">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}" Text="GPU offload" />
+                <Slider x:Name="GpuOffloadSlider" Width="260" Height="28" Minimum="-1" Maximum="128"
+                        TickFrequency="1" IsSnapToTickEnabled="True" Value="-1"
+                        Foreground="{DynamicResource VisualizerBrush}"
+                        ToolTip="Auto lets Ollama choose; 0 forces CPU-only; positive values set GPU layers." />
+                <TextBlock x:Name="GpuOffloadValueText" Width="90" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}"
+                           Text="Auto" />
+            </DockPanel>
+
+            <DockPanel Grid.Row="4" Margin="0,0,0,12" LastChildFill="False">
                 <CheckBox x:Name="WorkspaceModeToggle" Margin="0,0,14,0" VerticalAlignment="Center"
                           Foreground="{DynamicResource PrimaryTextBrush}" Content="Workspace mode"
                           ToolTip="When enabled, file tools are restricted to the selected folder."
@@ -108,7 +133,7 @@
                            TextTrimming="CharacterEllipsis" ToolTip="No workspace folder selected" />
             </DockPanel>
 
-            <DockPanel Grid.Row="3" Margin="0,0,0,12" LastChildFill="False">
+            <DockPanel Grid.Row="5" Margin="0,0,0,12" LastChildFill="False">
                 <TextBlock VerticalAlignment="Top" Margin="0,6,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Speech engine" />
                 <ComboBox x:Name="SpeechEngineSelector" Width="140" Height="34" Margin="0,0,12,0"
@@ -127,7 +152,7 @@
                 </StackPanel>
             </DockPanel>
 
-            <DockPanel Grid.Row="4" Margin="0,0,0,12" LastChildFill="False">
+            <DockPanel Grid.Row="6" Margin="0,0,0,12" LastChildFill="False">
                 <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
                            Foreground="{DynamicResource PrimaryTextBrush}" Text="Wake word" />
                 <TextBox x:Name="WakeWordInput" Width="220" Height="34" VerticalContentAlignment="Center"

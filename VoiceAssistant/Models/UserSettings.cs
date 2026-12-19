@@ -2,7 +2,9 @@ namespace VoiceAssistant.Models;
 
 public sealed class UserSettings
 {
+    public const string DefaultModelProvider = "Ollama";
     public const string DefaultWakeWord = "Hey Moscovium";
+    public const int DefaultGpuOffloadLayers = -1;
 
     public bool IsDarkMode { get; set; } = true;
 
@@ -14,7 +16,13 @@ public sealed class UserSettings
 
     public int? MicrophoneChannelNumber { get; set; }
 
+    public string ModelProvider { get; set; } = DefaultModelProvider;
+
     public string? OllamaModel { get; set; }
+
+    public string? LmStudioModel { get; set; }
+
+    public int GpuOffloadLayers { get; set; } = DefaultGpuOffloadLayers;
 
     public string? SpeechVoice { get; set; }
 

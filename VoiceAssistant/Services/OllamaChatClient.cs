@@ -12,6 +12,7 @@ public sealed record OllamaChatResult(string Content, double? TokensPerSecond);
 
 public sealed class OllamaChatClient : IDisposable
 {
+    public const string ProviderName = "Ollama";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -67,7 +68,10 @@ public sealed class OllamaChatClient : IDisposable
         }
     }
 
-    public async Task LoadModelAsync(string model, CancellationToken cancellationToken = default)
+    public async Task LoadModelAsync(
+        string model,
+        CancellationToken cancellationToken = default,
+        int? gpuOffloadLayers = null)
     {
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -79,7 +83,8 @@ public sealed class OllamaChatClient : IDisposable
             model = model.Trim(),
             messages = Array.Empty<RequestMessage>(),
             stream = false,
-            keep_alive = "5m"
+            keep_alive = "5m",
+            options = gpuOffloadLayers is { } layers ? new { num_gpu = layers } : null
         };
 
         HttpResponseMessage response;
@@ -128,13 +133,15 @@ public sealed class OllamaChatClient : IDisposable
     public async Task<string> GetReplyAsync(IReadOnlyList<ChatMessage> conversation,
         string userMessage,
         string model,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? gpuOffloadLayers = null)
     {
         var messages = conversation
             .Append(new ChatMessage("user", userMessage))
             .Select(message => new RequestMessage(message.Role, message.Content))
             .ToList();
-        var result = await SendChatRequestAsync(model, messages, [], cancellationToken);
+        var result = await SendChatRequestAsync(
+            model, messages, [], cancellationToken, gpuOffloadLayers: gpuOffloadLayers);
         return GetFinalContent(result);
     }
 
@@ -146,7 +153,8 @@ public sealed class OllamaChatClient : IDisposable
         IReadOnlyList<OllamaToolDefinition> tools,
         Func<OllamaToolCall, CancellationToken, Task<string>> executeToolAsync,
         CancellationToken cancellationToken = default,
-        Action<string>? onContentReceived = null)
+        Action<string>? onContentReceived = null,
+        int? gpuOffloadLayers = null)
     {
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -164,7 +172,7 @@ public sealed class OllamaChatClient : IDisposable
         {
             var result = await SendChatRequestAsync(
                 model, messages, tools, cancellationToken, streamResponse: true,
-                onContentReceived: onContentReceived);
+                onContentReceived: onContentReceived, gpuOffloadLayers: gpuOffloadLayers);
             var message = result.Message;
             var toolCalls = message?.ToolCalls?.Select(call => call.ToToolCall()).ToArray() ?? [];
             if (toolCalls.Length == 0)
@@ -212,7 +220,8 @@ public sealed class OllamaChatClient : IDisposable
         IReadOnlyList<OllamaToolDefinition> tools,
         CancellationToken cancellationToken,
         bool streamResponse = false,
-        Action<string>? onContentReceived = null)
+        Action<string>? onContentReceived = null,
+        int? gpuOffloadLayers = null)
     {
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -236,7 +245,8 @@ public sealed class OllamaChatClient : IDisposable
                     }
                 }).ToArray(),
             stream = streamResponse,
-            think = false
+            think = false,
+            options = gpuOffloadLayers is { } layers ? new { num_gpu = layers } : null
         };
 
         HttpResponseMessage response;

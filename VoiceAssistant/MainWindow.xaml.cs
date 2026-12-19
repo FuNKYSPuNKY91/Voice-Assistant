@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly PiperSpeechService _piperSpeech;
     private readonly WhisperSpeechService _whisper = new();
     private readonly OllamaChatClient _ollama = new();
+    private readonly LmStudioChatClient _lmStudio = new();
     private readonly AgentToolService _agentTools = new();
     private readonly Dictionary<AgentKind, List<ChatMessage>> _agentConversations = [];
     private readonly Dictionary<AgentKind, ObservableCollection<ConversationEntry>> _agentEntries = [];
@@ -68,7 +69,14 @@ public partial class MainWindow : Window
         _settingsStore = settingsStore;
         _piperSpeech = piperSpeech;
         InitializeComponent();
+        GpuOffloadSlider.ValueChanged += GpuOffloadSlider_ValueChanged;
         _settings = _settingsStore.Load();
+        ModelProviderSelector.ItemsSource = new[] { OllamaChatClient.ProviderName, LmStudioChatClient.ProviderName };
+        ModelProviderSelector.SelectedItem = string.Equals(_settings.ModelProvider, LmStudioChatClient.ProviderName,
+            StringComparison.OrdinalIgnoreCase)
+            ? LmStudioChatClient.ProviderName
+            : OllamaChatClient.ProviderName;
+        GpuOffloadSlider.Value = Math.Clamp(_settings.GpuOffloadLayers, -1, 128);
         WakeWordInput.Text = WakeWordMatcher.IsValidWakeWord(_settings.WakeWord)
             ? _settings.WakeWord.Trim()
             : UserSettings.DefaultWakeWord;
@@ -111,6 +119,7 @@ public partial class MainWindow : Window
         RefreshVoices();
         ThemeToggle.IsChecked = _settings.IsDarkMode;
         ApplyTheme(_settings.IsDarkMode);
+        UpdateProviderControls();
         UpdateModelControls();
         UpdateRecordingButtonState();
         UpdateHandsFreeButtonState();
@@ -132,6 +141,7 @@ public partial class MainWindow : Window
         _windowCancellation.Dispose();
         _microphoneCapture.Dispose();
         _ollama.Dispose();
+        _lmStudio.Dispose();
         base.OnClosed(e);
     }
 
@@ -334,12 +344,33 @@ public partial class MainWindow : Window
 
     private async void RefreshModels_Click(object sender, RoutedEventArgs e) => await RefreshModelsAsync();
 
+    private async void ModelProviderSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || ModelProviderSelector.SelectedItem is not string provider)
+        {
+            return;
+        }
+
+        _settings.ModelProvider = provider;
+        ModelSelector.ItemsSource = Array.Empty<string>();
+        ModelLoadProgressBar.Visibility = Visibility.Collapsed;
+        ModelLoadStatusText.Visibility = Visibility.Collapsed;
+        UpdateProviderControls();
+        await RefreshModelsAsync();
+    }
+
     private async void LoadModel_Click(object sender, RoutedEventArgs e) => await LoadSelectedModelAsync();
 
     private async Task LoadSelectedModelAsync()
     {
         if (_isLoadingModel || _isBusy || _microphoneCapture.IsRecording)
         {
+            return;
+        }
+
+        if (IsLmStudioSelected)
+        {
+            StatusText.Text = "Load models in LM Studio, then choose Refresh models.";
             return;
         }
 
@@ -360,7 +391,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _ollama.LoadModelAsync(model, _windowCancellation.Token);
+            await _ollama.LoadModelAsync(model, _windowCancellation.Token, GetSelectedGpuOffloadLayers());
             if (_windowCancellation.IsCancellationRequested)
             {
                 return;
@@ -401,8 +432,38 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (ModelSelector.SelectedItem is string model)
+        {
+            if (IsLmStudioSelected)
+            {
+                _settings.LmStudioModel = model;
+            }
+            else
+            {
+                _settings.OllamaModel = model;
+            }
+        }
+
         ModelLoadProgressBar.Visibility = Visibility.Collapsed;
         ModelLoadStatusText.Visibility = Visibility.Collapsed;
+        UpdateModelControls();
+    }
+
+    private void GpuOffloadSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var layers = (int)Math.Round(GpuOffloadSlider.Value);
+        GpuOffloadValueText.Text = layers switch
+        {
+            -1 => "Auto",
+            0 => "CPU only",
+            _ => $"{layers} layers"
+        };
+    }
+
+    private int? GetSelectedGpuOffloadLayers()
+    {
+        var layers = (int)Math.Round(GpuOffloadSlider.Value);
+        return layers < 0 ? null : layers;
     }
 
     private async Task RefreshModelsAsync()
@@ -416,8 +477,12 @@ public partial class MainWindow : Window
         UpdateModelControls();
         try
         {
-            var previousSelection = ModelSelector.SelectedItem as string;
-            var models = await _ollama.GetInstalledModelsAsync(_windowCancellation.Token);
+            var isLmStudio = IsLmStudioSelected;
+            var provider = SelectedModelProvider;
+            var preferredModel = isLmStudio ? _settings.LmStudioModel : _settings.OllamaModel;
+            var models = isLmStudio
+                ? await _lmStudio.GetInstalledModelsAsync(_windowCancellation.Token)
+                : await _ollama.GetInstalledModelsAsync(_windowCancellation.Token);
             if (_windowCancellation.IsCancellationRequested)
             {
                 return;
@@ -425,16 +490,18 @@ public partial class MainWindow : Window
 
             ModelSelector.ItemsSource = models;
             ModelSelector.SelectedItem = models.FirstOrDefault(model =>
-                                                 model.Equals(previousSelection, StringComparison.OrdinalIgnoreCase))
-                                             ?? models.FirstOrDefault(model =>
-                                                 model.Equals(_settings.OllamaModel, StringComparison.OrdinalIgnoreCase))
-                                             ?? models.FirstOrDefault(model =>
-                                                 model.Equals(_ollama.Model, StringComparison.OrdinalIgnoreCase))
+                                                 model.Equals(preferredModel, StringComparison.OrdinalIgnoreCase))
+                                             ?? (!isLmStudio
+                                                 ? models.FirstOrDefault(model => model.Equals(
+                                                     _ollama.Model, StringComparison.OrdinalIgnoreCase))
+                                                 : null)
                                              ?? models.FirstOrDefault();
 
             StatusText.Text = models.Count == 0
-                ? "No Ollama models are installed. Run 'ollama pull qwen3:8b', then choose Refresh models."
-                : $"Found {models.Count} installed Ollama model(s). Selected {ModelSelector.SelectedItem}.";
+                ? isLmStudio
+                    ? "No LM Studio models are loaded. Start its local server and load a model, then choose Refresh models."
+                    : "No Ollama models are installed. Run 'ollama pull qwen3:8b', then choose Refresh models."
+                : $"Found {models.Count} {provider} model(s). Selected {ModelSelector.SelectedItem}.";
         }
         catch (OperationCanceledException) when (_windowCancellation.IsCancellationRequested)
         {
@@ -444,8 +511,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            StatusText.Text = $"Couldn't list Ollama models: {exception.Message} " +
-                              "The previous model list was kept; start Ollama and choose Refresh models to retry.";
+            StatusText.Text = $"Couldn't list {SelectedModelProvider} models: {exception.Message} " +
+                              $"Make sure {SelectedModelProvider} is running, then choose Refresh models to retry.";
         }
         finally
         {
@@ -458,10 +525,28 @@ public partial class MainWindow : Window
     {
         var canChangeModel = !_isBusy && !(isRecording ?? _microphoneCapture.IsRecording) &&
                              !_isRefreshingModels && !_isLoadingModel;
+        ModelProviderSelector.IsEnabled = canChangeModel;
         ModelSelector.IsEnabled = canChangeModel && ModelSelector.Items.Count > 0;
         RefreshModelsButton.IsEnabled = canChangeModel;
-        LoadModelButton.IsEnabled = canChangeModel && ModelSelector.SelectedItem is string;
+        LoadModelButton.IsEnabled = canChangeModel && !IsLmStudioSelected && ModelSelector.SelectedItem is string;
+        GpuOffloadSlider.IsEnabled = canChangeModel && !IsLmStudioSelected;
     }
+
+    private void UpdateProviderControls()
+    {
+        var isLmStudio = IsLmStudioSelected;
+        ModelLabel.Text = $"{SelectedModelProvider} model";
+        ModelLoadPanel.Visibility = isLmStudio ? Visibility.Collapsed : Visibility.Visible;
+        GpuOffloadPanel.Visibility = isLmStudio ? Visibility.Collapsed : Visibility.Visible;
+        UpdateModelControls();
+    }
+
+    private bool IsLmStudioSelected =>
+        ModelProviderSelector.SelectedItem as string == LmStudioChatClient.ProviderName;
+
+    private string SelectedModelProvider => IsLmStudioSelected
+        ? LmStudioChatClient.ProviderName
+        : OllamaChatClient.ProviderName;
 
     private void WorkspaceMode_Changed(object sender, RoutedEventArgs e)
     {
@@ -678,7 +763,14 @@ public partial class MainWindow : Window
                 MicrophoneName = microphone?.Name,
                 MicrophoneChannelCount = microphone?.ChannelCount,
                 MicrophoneChannelNumber = channel?.ChannelNumber,
-                OllamaModel = ModelSelector.SelectedItem as string,
+                ModelProvider = SelectedModelProvider,
+                OllamaModel = IsLmStudioSelected
+                    ? _settings.OllamaModel
+                    : ModelSelector.SelectedItem as string ?? _settings.OllamaModel,
+                LmStudioModel = IsLmStudioSelected
+                    ? ModelSelector.SelectedItem as string ?? _settings.LmStudioModel
+                    : _settings.LmStudioModel,
+                GpuOffloadLayers = (int)Math.Round(GpuOffloadSlider.Value),
                 SpeechVoice = IsPiperEngineSelected ? _settings.SpeechVoice : VoiceSelector.SelectedItem as string,
                 SpeechEngine = SpeechEngineSelector.SelectedItem as string,
                 PiperVoice = IsPiperEngineSelected
@@ -1299,9 +1391,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        var provider = SelectedModelProvider;
         if (ModelSelector.SelectedItem is not string model)
         {
-            StatusText.Text = "No installed Ollama model is selected. Install a model and choose Refresh models.";
+            StatusText.Text = provider == LmStudioChatClient.ProviderName
+                ? "No LM Studio model is selected. Start its local server, load a model, and choose Refresh models."
+                : "No installed Ollama model is selected. Install a model and choose Refresh models.";
             return;
         }
 
@@ -1312,7 +1407,7 @@ public partial class MainWindow : Window
         entries.Add(assistantEntry);
         ConversationScroll.ScrollToEnd();
         SetBusyState(true);
-        StatusText.Text = "Asking Ollama…";
+        StatusText.Text = $"Asking {provider}…";
         var speechBuffer = new IncrementalSpeechBuffer();
         var speechChannel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
         {
@@ -1330,39 +1425,40 @@ public partial class MainWindow : Window
                     ? "Workspace mode is on, but no folder is selected; do not use file tools until a folder is selected."
                     : $"Workspace mode is on. File paths must remain inside this selected folder: {_workspaceDirectory}."
                 : "Workspace mode is off. File tools may use any file paths accessible to the current Windows user; ask before overwriting an existing file unless the user requested the change.";
-            var result = await _ollama.GetAgentReplyAsync(
-                conversation,
-                message,
-                model,
-                $"{_activeAgent.SystemPrompt} {workspaceInstructions}",
-                _agentTools.GetAllToolDefinitions(),
-                RunAgentToolAsync,
-                _windowCancellation.Token,
-                content =>
+            Action<string> onContentReceived = content =>
+            {
+                void UpdateEntry()
                 {
-                    void UpdateEntry()
-                    {
-                        assistantEntry.UpdateAssistantReply($"{assistantPrefix}{content}", content);
-                        ConversationScroll.ScrollToEnd();
-                    }
+                    assistantEntry.UpdateAssistantReply($"{assistantPrefix}{content}", content);
+                    ConversationScroll.ScrollToEnd();
+                }
 
-                    if (Dispatcher.CheckAccess())
-                    {
-                        UpdateEntry();
-                    }
-                    else
-                    {
-                        Dispatcher.Invoke(UpdateEntry);
-                    }
+                if (Dispatcher.CheckAccess())
+                {
+                    UpdateEntry();
+                }
+                else
+                {
+                    Dispatcher.Invoke(UpdateEntry);
+                }
 
-                    foreach (var chunk in speechBuffer.AppendCumulative(content))
+                foreach (var chunk in speechBuffer.AppendCumulative(content))
+                {
+                    if (!speechCancellation.IsCancellationRequested)
                     {
-                        if (!speechCancellation.IsCancellationRequested)
-                        {
-                            speechChannel.Writer.TryWrite(chunk);
-                        }
+                        speechChannel.Writer.TryWrite(chunk);
                     }
-                });
+                }
+            };
+            var systemPrompt = $"{_activeAgent.SystemPrompt} {workspaceInstructions}";
+            var toolDefinitions = _agentTools.GetAllToolDefinitions();
+            var result = IsLmStudioSelected
+                ? await _lmStudio.GetAgentReplyAsync(
+                    conversation, message, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
+                    _windowCancellation.Token, onContentReceived)
+                : await _ollama.GetAgentReplyAsync(
+                    conversation, message, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
+                    _windowCancellation.Token, onContentReceived, GetSelectedGpuOffloadLayers());
             var reply = result.Content;
             var tokensPerSecondText = result.TokensPerSecond is { } tokensPerSecond
                 ? $"Tokens per second: {tokensPerSecond:F1} tokens/sec"
