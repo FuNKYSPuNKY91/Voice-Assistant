@@ -134,11 +134,12 @@ public sealed class OllamaChatClient : IDisposable
         string userMessage,
         string model,
         CancellationToken cancellationToken = default,
-        int? gpuOffloadLayers = null)
+        int? gpuOffloadLayers = null,
+        IReadOnlyList<ChatImage>? images = null)
     {
         var messages = conversation
-            .Append(new ChatMessage("user", userMessage))
-            .Select(message => new RequestMessage(message.Role, message.Content))
+            .Append(new ChatMessage("user", userMessage) { Images = images ?? [] })
+            .Select(ToRequestMessage)
             .ToList();
         var result = await SendChatRequestAsync(
             model, messages, [], cancellationToken, gpuOffloadLayers: gpuOffloadLayers);
@@ -154,7 +155,8 @@ public sealed class OllamaChatClient : IDisposable
         Func<OllamaToolCall, CancellationToken, Task<string>> executeToolAsync,
         CancellationToken cancellationToken = default,
         Action<string>? onContentReceived = null,
-        int? gpuOffloadLayers = null)
+        int? gpuOffloadLayers = null,
+        IReadOnlyList<ChatImage>? images = null)
     {
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -162,8 +164,8 @@ public sealed class OllamaChatClient : IDisposable
         }
 
         var messages = new List<RequestMessage> { new("system", systemPrompt) };
-        messages.AddRange(conversation.Select(message => new RequestMessage(message.Role, message.Content)));
-        messages.Add(new RequestMessage("user", userMessage));
+        messages.AddRange(conversation.Select(ToRequestMessage));
+        messages.Add(ToRequestMessage(new ChatMessage("user", userMessage) { Images = images ?? [] }));
 
         const int maximumToolRounds = 4;
         const int maximumToolCalls = 8;
@@ -357,6 +359,11 @@ public sealed class OllamaChatClient : IDisposable
         return content;
     }
 
+    private static RequestMessage ToRequestMessage(ChatMessage message) => new(
+        message.Role,
+        message.Content,
+        Images: message.Images.Count > 0 ? message.Images.Select(image => image.Base64).ToArray() : null);
+
     private static double? GetTokensPerSecond(OllamaResponse result)
     {
         if (result.EvalCount is not > 0 || result.EvalDuration is not > 0)
@@ -442,7 +449,8 @@ public sealed class OllamaChatClient : IDisposable
         [property: JsonPropertyName("role")] string Role,
         [property: JsonPropertyName("content")] string Content,
         [property: JsonPropertyName("tool_calls")] IReadOnlyList<RequestToolCall>? ToolCalls = null,
-        [property: JsonPropertyName("tool_name")] string? ToolName = null);
+        [property: JsonPropertyName("tool_name")] string? ToolName = null,
+        [property: JsonPropertyName("images")] IReadOnlyList<string>? Images = null);
 
     private sealed record RequestToolCall(
         [property: JsonPropertyName("type")] string Type,

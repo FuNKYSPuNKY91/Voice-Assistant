@@ -1,6 +1,11 @@
 namespace VoiceAssistant.Models;
 
-public sealed record ChatMessage(string Role, string Content);
+public sealed record ChatMessage(string Role, string Content)
+{
+    public IReadOnlyList<ChatImage> Images { get; init; } = [];
+}
+
+public sealed record ChatImage(string MimeType, string Base64);
 
 public sealed record MicrophoneDevice(int DeviceNumber, string Name, int ChannelCount)
 {

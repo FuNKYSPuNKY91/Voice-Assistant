@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Channels;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -27,6 +28,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<AgentKind, List<ChatMessage>> _agentConversations = [];
     private readonly Dictionary<AgentKind, ObservableCollection<ConversationEntry>> _agentEntries = [];
     private readonly ObservableCollection<double> _visualizerHeights = [];
+    private readonly ObservableCollection<ChatFileAttachment> _attachments = [];
+    private readonly ChatAttachmentService _attachmentService = new();
     private readonly VoiceActivityDetector _handsFreeActivityDetector = new();
     private readonly CancellationTokenSource _windowCancellation = new();
     private readonly AxisAngleRotation3D _ufoRotation = new(new Vector3D(0, 1, 0), 0);
@@ -94,6 +97,7 @@ public partial class MainWindow : Window
         WorkspaceText.ToolTip = WorkspaceText.Text;
         InitializeUfo();
         ConversationItems.ItemsSource = _agentEntries[_activeAgent.Kind];
+        AttachmentItems.ItemsSource = _attachments;
         VisualizerBars.ItemsSource = _visualizerHeights;
         for (var index = 0; index < 20; index++)
         {
@@ -1334,6 +1338,87 @@ public partial class MainWindow : Window
         }
     }
 
+    private void AddAttachments_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Multiselect = true,
+            Filter = "Supported files|*.txt;*.md;*.markdown;*.csv;*.tsv;*.json;*.jsonl;*.xml;*.yaml;*.yml;*.log;*.ini;*.toml;*.cs;*.xaml;*.sln;*.slnx;*.csproj;*.js;*.ts;*.py;*.java;*.kt;*.go;*.rs;*.c;*.h;*.cpp;*.html;*.css;*.sql;*.png;*.jpg;*.jpeg;*.webp|Images|*.png;*.jpg;*.jpeg;*.webp|All files|*.*"
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            AddAttachments(dialog.FileNames);
+        }
+    }
+
+    private void FileDrop_DragOver(object sender, DragEventArgs e)
+    {
+        var canAcceptFiles = e.Data.GetDataPresent(DataFormats.FileDrop) && !_isBusy &&
+                             !_microphoneCapture.IsRecording;
+        e.Effects = canAcceptFiles ? DragDropEffects.Copy : DragDropEffects.None;
+        FileDropOverlay.Visibility = canAcceptFiles ? Visibility.Visible : Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    private void FileDrop_DragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is FrameworkElement element)
+        {
+            var position = e.GetPosition(element);
+            if (position.X < 0 || position.Y < 0 || position.X > element.ActualWidth ||
+                position.Y > element.ActualHeight)
+            {
+                FileDropOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void FileDrop_Drop(object sender, DragEventArgs e)
+    {
+        FileDropOverlay.Visibility = Visibility.Collapsed;
+        if (_isBusy || _microphoneCapture.IsRecording || !e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
+        {
+            e.Effects = DragDropEffects.None;
+            return;
+        }
+
+        e.Effects = DragDropEffects.Copy;
+        AddAttachments(paths);
+        e.Handled = true;
+    }
+
+    private void AddAttachments(IEnumerable<string> paths)
+    {
+        try
+        {
+            var added = _attachmentService.ReadFiles(paths, _attachments);
+            foreach (var attachment in added)
+            {
+                _attachments.Add(attachment);
+            }
+
+            AttachmentItems.Visibility = _attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            StatusText.Text = added.Count == 0
+                ? "Those files are already attached."
+                : $"Attached {added.Count} file{(added.Count == 1 ? string.Empty : "s")}. Ask a question or send to have the model analyze them.";
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"Couldn't attach file: {exception.Message}";
+        }
+    }
+
+    private void RemoveAttachment_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ChatFileAttachment attachment })
+        {
+            _attachments.Remove(attachment);
+            AttachmentItems.Visibility = _attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            StatusText.Text = $"Removed {attachment.Name} from attachments.";
+        }
+    }
+
     private async void SendButton_Click(object sender, RoutedEventArgs e) => await SendMessageAsync(MessageInput.Text);
 
     private async void MessageInput_KeyDown(object sender, KeyEventArgs e)
@@ -1385,10 +1470,24 @@ public partial class MainWindow : Window
     private async Task SendMessageAsync(string message)
     {
         message = message.Trim();
-        if (message.Length == 0)
+        var attachments = _attachments.ToArray();
+        if (message.Length == 0 && attachments.Length == 0)
         {
             StatusText.Text = "Say something or type a message first.";
             return;
+        }
+
+        var messageForModel = ChatAttachmentService.BuildPrompt(message, attachments);
+        var defaultMessage = attachments.Length > 0 && attachments.All(attachment => attachment.IsImage)
+            ? "Please analyze the attached image(s)."
+            : "Please analyze the attached file(s).";
+        var displayedMessage = message.Length > 0 ? message : defaultMessage;
+        var images = attachments.Where(attachment => attachment.IsImage)
+            .Select(attachment => new ChatImage(attachment.MimeType!, attachment.ImageBase64!))
+            .ToArray();
+        if (attachments.Length > 0)
+        {
+            displayedMessage += $"{Environment.NewLine}📎 {string.Join(", ", attachments.Select(attachment => attachment.Name))}";
         }
 
         var provider = SelectedModelProvider;
@@ -1401,7 +1500,7 @@ public partial class MainWindow : Window
         }
 
         var entries = _agentEntries[_activeAgent.Kind];
-        entries.Add(new ConversationEntry("user", $"You: {message}", message));
+        entries.Add(new ConversationEntry("user", $"You: {displayedMessage}", message));
         var assistantPrefix = $"{model} · {_activeAgent.Name}: ";
         var assistantEntry = new ConversationEntry("assistant", assistantPrefix, string.Empty);
         entries.Add(assistantEntry);
@@ -1454,20 +1553,22 @@ public partial class MainWindow : Window
             var toolDefinitions = _agentTools.GetAllToolDefinitions();
             var result = IsLmStudioSelected
                 ? await _lmStudio.GetAgentReplyAsync(
-                    conversation, message, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
-                    _windowCancellation.Token, onContentReceived)
+                    conversation, messageForModel, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
+                    _windowCancellation.Token, onContentReceived, images)
                 : await _ollama.GetAgentReplyAsync(
-                    conversation, message, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
-                    _windowCancellation.Token, onContentReceived, GetSelectedGpuOffloadLayers());
+                    conversation, messageForModel, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
+                    _windowCancellation.Token, onContentReceived, GetSelectedGpuOffloadLayers(), images);
             var reply = result.Content;
             var tokensPerSecondText = result.TokensPerSecond is { } tokensPerSecond
                 ? $"Tokens per second: {tokensPerSecond:F1} tokens/sec"
                 : "Tokens per second: unavailable";
             assistantEntry.UpdateAssistantReply($"{assistantPrefix}{reply}", reply, tokensPerSecondText);
-            conversation.Add(new ChatMessage("user", message));
+            conversation.Add(new ChatMessage("user", messageForModel) { Images = images });
             conversation.Add(new ChatMessage("assistant", reply));
             ConversationScroll.ScrollToEnd();
             MessageInput.Clear();
+            _attachments.Clear();
+            AttachmentItems.Visibility = Visibility.Collapsed;
             if (!speechCancellation.IsCancellationRequested)
             {
                 foreach (var chunk in speechBuffer.Complete(reply))
@@ -1794,6 +1895,7 @@ public partial class MainWindow : Window
         UpdateHandsFreeButtonState();
         UpdateModelControls();
         UpdateWorkspaceControls();
+        UpdateAttachmentControls();
     }
 
     private void SetRecordingState(bool isRecording)
@@ -1806,6 +1908,7 @@ public partial class MainWindow : Window
         UpdateHandsFreeButtonState();
         UpdateModelControls(isRecording);
         UpdateWorkspaceControls(isRecording);
+        UpdateAttachmentControls(isRecording);
         if (isRecording)
         {
             VisualizerStatusText.Text = "MICROPHONE";
@@ -1826,6 +1929,17 @@ public partial class MainWindow : Window
         VoiceSelector.IsEnabled = canChangeVoice && VoiceSelector.Items.Count > 0;
         RefreshVoicesButton.IsEnabled = canChangeVoice;
         OpenPiperVoicesFolderButton.IsEnabled = canChangeVoice && IsPiperEngineSelected;
+    }
+
+    private void UpdateAttachmentControls(bool? isRecording = null)
+    {
+        var canAttach = !_isBusy && !(isRecording ?? _microphoneCapture.IsRecording);
+        AddAttachmentButton.IsEnabled = canAttach;
+        AttachmentItems.IsEnabled = canAttach;
+        if (!canAttach)
+        {
+            FileDropOverlay.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void UpdateRecordingButtonState(bool? isRecording = null)
