@@ -4,6 +4,8 @@ public sealed class UserSettings
 {
     public const string DefaultModelProvider = "Ollama";
     public const string DefaultWakeWord = "Hey Moscovium";
+    public const double DefaultWakeWordSensitivity = 0.15;
+    public const double DefaultStopCommandSensitivity = 0.25;
     public const int DefaultGpuOffloadLayers = -1;
 
     public bool IsDarkMode { get; set; } = true;
@@ -37,4 +39,8 @@ public sealed class UserSettings
     public bool WorkspaceModeEnabled { get; set; } = true;
 
     public string WakeWord { get; set; } = DefaultWakeWord;
+
+    public double WakeWordSensitivity { get; set; } = DefaultWakeWordSensitivity;
+
+    public double StopCommandSensitivity { get; set; } = DefaultStopCommandSensitivity;
 }

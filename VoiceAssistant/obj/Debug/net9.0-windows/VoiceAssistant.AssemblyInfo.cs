@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("VoiceAssistant")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+2a6057025cb95cb4f32b86517ef3a2a158a3bdc4")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+ea5054dd1093a36636a1c06776475d0a6a5c491b")]
 [assembly: System.Reflection.AssemblyProductAttribute("VoiceAssistant")]
 [assembly: System.Reflection.AssemblyTitleAttribute("VoiceAssistant")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

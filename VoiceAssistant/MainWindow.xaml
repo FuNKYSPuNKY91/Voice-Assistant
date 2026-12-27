@@ -84,6 +84,8 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="False">
@@ -130,7 +132,9 @@
                           ToolTip="When enabled, file tools are restricted to the selected folder."
                           Checked="WorkspaceMode_Changed" Unchecked="WorkspaceMode_Changed" />
                 <Button x:Name="ChooseWorkspaceButton" Content="Choose folder" Click="ChooseWorkspace_Click" />
-                <TextBlock x:Name="WorkspaceText" Width="500" Margin="10,0,0,0" VerticalAlignment="Center"
+                <Button x:Name="OpenWorkspaceButton" Margin="8,0,0,0" Content="Open workspace"
+                        Click="OpenWorkspace_Click" ToolTip="Open the selected workspace folder in File Explorer" />
+                <TextBlock x:Name="WorkspaceText" Width="450" Margin="10,0,0,0" VerticalAlignment="Center"
                            Foreground="{DynamicResource SecondaryTextBrush}" Text="No workspace folder selected"
                            TextTrimming="CharacterEllipsis" ToolTip="No workspace folder selected" />
             </DockPanel>
@@ -160,12 +164,40 @@
                 <TextBox x:Name="WakeWordInput" Width="220" Height="34" VerticalContentAlignment="Center"
                          ToolTip="Hands-free mode checks for this phrase after you pause speaking." />
             </DockPanel>
+
+            <DockPanel Grid.Row="7" Margin="0,0,0,12" LastChildFill="False">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}" Text="Wake sensitivity" />
+                <Slider x:Name="WakeWordSensitivitySlider" Width="220" Height="28" Minimum="0.05" Maximum="0.5"
+                        TickFrequency="0.05" IsSnapToTickEnabled="True" Value="0.15"
+                        Foreground="{DynamicResource VisualizerBrush}"
+                        ToolTip="Lower thresholds make the wake phrase easier to detect, but can cause more false triggers." />
+                <TextBlock x:Name="WakeWordSensitivityValueText" Width="240" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}"
+                           Text="0.15 (lower = more sensitive)" />
+            </DockPanel>
+
+            <DockPanel Grid.Row="8" Margin="0,0,0,12" LastChildFill="False">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}" Text="Stop sensitivity" />
+                <Slider x:Name="StopCommandSensitivitySlider" Width="220" Height="28" Minimum="0.05" Maximum="0.5"
+                        TickFrequency="0.05" IsSnapToTickEnabled="True" Value="0.25"
+                        Foreground="{DynamicResource VisualizerBrush}"
+                        ToolTip="Lower thresholds make ‘stop talking’ and ‘stop speaking’ easier to detect, but can cause more false triggers." />
+                <TextBlock x:Name="StopCommandSensitivityValueText" Width="240" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}"
+                           Text="0.25 (lower = more sensitive)" />
+            </DockPanel>
         </Grid>
 
         <Border x:Name="ConversationPanel" Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
             <Grid>
-                <ScrollViewer x:Name="ConversationScroll" VerticalScrollBarVisibility="Auto">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ScrollViewer x:Name="ConversationScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                     <ItemsControl x:Name="ConversationItems">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -244,7 +276,17 @@
                     </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
-                <Border x:Name="FileDropOverlay" Margin="18" IsHitTestVisible="False" CornerRadius="12"
+                <Border x:Name="AssistantActivityPanel" Grid.Row="1" Margin="0,10,0,0" Padding="9,6"
+                        Background="{DynamicResource ConversationEntryBrush}"
+                        BorderBrush="{StaticResource VisualizerBrush}" BorderThickness="1" CornerRadius="6"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Margin="0,0,8,0" Foreground="{StaticResource VisualizerBrush}" Text="●" />
+                        <TextBlock x:Name="AssistantActivityText" Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="FileDropOverlay" Grid.RowSpan="2" Margin="18" IsHitTestVisible="False" CornerRadius="12"
                         Background="#E0101710" BorderThickness="0"
                         Visibility="Collapsed" Opacity="0.82">
                     <Border.Effect>
@@ -329,9 +371,16 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBox x:Name="MessageInput" Grid.Row="1" MinHeight="110" MaxHeight="180" Padding="10"
+            <TextBox x:Name="MessageInput" Grid.Row="1" Height="68" MinHeight="68" MaxHeight="68" Padding="10"
+                     FontSize="18"
+                     Foreground="{DynamicResource ControlForegroundBrush}"
                      VerticalContentAlignment="Top" AcceptsReturn="True" TextWrapping="Wrap"
-                     VerticalScrollBarVisibility="Auto" PreviewKeyDown="MessageInput_KeyDown" />
+                     VerticalScrollBarVisibility="Auto"
+                     PreviewKeyDown="MessageInput_KeyDown">
+                <TextBox.RenderTransform>
+                    <TranslateTransform />
+                </TextBox.RenderTransform>
+            </TextBox>
             <Button x:Name="AddAttachmentButton" Grid.Row="2" Width="32" Height="28" MinHeight="0"
                     Margin="0" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center"
                     Style="{StaticResource TransparentIconButtonStyle}" Foreground="{StaticResource VisualizerBrush}"

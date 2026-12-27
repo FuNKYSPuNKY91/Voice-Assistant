@@ -8,6 +8,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using VoiceAssistant.Models;
@@ -18,7 +19,12 @@ namespace VoiceAssistant;
 public partial class MainWindow : Window
 {
     private const int WakeWordActivationTimeoutSeconds = 8;
+    private const int InitialAssistantProgressDelayMilliseconds = 4000;
+    private const int StreamAssistantProgressDelayMilliseconds = 12000;
+    private const int RepeatedAssistantProgressDelayMilliseconds = 15000;
     private readonly MicrophoneCaptureService _microphoneCapture = new();
+    private readonly SileroVadService _sileroVad = new();
+    private readonly VoiceTriggerDetectorService _voiceTriggerDetector = new();
     private readonly WindowsSpeechService _speech = new();
     private readonly PiperSpeechService _piperSpeech;
     private readonly WhisperSpeechService _whisper = new();
@@ -41,19 +47,25 @@ public partial class MainWindow : Window
     private AgentProfile _activeAgent = AgentProfile.Default;
     private string? _workspaceDirectory;
     private CancellationTokenSource? _speechCancellation;
+    private CancellationTokenSource? _sileroVadProcessingCancellation;
+    private Channel<byte[]>? _sileroVadAudioQueue;
     private bool _isBusy;
     private bool _isRefreshingModels;
     private bool _isLoadingModel;
     private bool _isSpeaking;
+    private bool _isSpeechChunkPlaying;
     private bool _handsFreeEnabled;
+    private bool _messageInputVisible = true;
     private bool _handsFreeWakeWordActivated;
     private bool _isProcessingHandsFreeUtterance;
     private bool _workspaceModeEnabled = true;
     private int _handsFreeSpeechActivityDuringPlayback;
+    private int _handsFreeAudioFailurePosted;
+    private int _toolsUsedThisTurn;
+    private string? _activeToolName;
     private float _speechActivity;
     private double _visualizerPhase;
     private DateTimeOffset _handsFreeWakeWordExpiresAt;
-    private string? _pendingHandsFreeCommand;
 
     public MainWindow()
         : this(new UserSettingsStore(), new PiperSpeechService())
@@ -73,6 +85,8 @@ public partial class MainWindow : Window
         _piperSpeech = piperSpeech;
         InitializeComponent();
         GpuOffloadSlider.ValueChanged += GpuOffloadSlider_ValueChanged;
+        WakeWordSensitivitySlider.ValueChanged += WakeWordSensitivitySlider_ValueChanged;
+        StopCommandSensitivitySlider.ValueChanged += StopCommandSensitivitySlider_ValueChanged;
         _settings = _settingsStore.Load();
         ModelProviderSelector.ItemsSource = new[] { OllamaChatClient.ProviderName, LmStudioChatClient.ProviderName };
         ModelProviderSelector.SelectedItem = string.Equals(_settings.ModelProvider, LmStudioChatClient.ProviderName,
@@ -80,6 +94,14 @@ public partial class MainWindow : Window
             ? LmStudioChatClient.ProviderName
             : OllamaChatClient.ProviderName;
         GpuOffloadSlider.Value = Math.Clamp(_settings.GpuOffloadLayers, -1, 128);
+        WakeWordSensitivitySlider.Value = Math.Clamp(
+            _settings.WakeWordSensitivity,
+            WakeWordSensitivitySlider.Minimum,
+            WakeWordSensitivitySlider.Maximum);
+        StopCommandSensitivitySlider.Value = Math.Clamp(
+            _settings.StopCommandSensitivity,
+            StopCommandSensitivitySlider.Minimum,
+            StopCommandSensitivitySlider.Maximum);
         WakeWordInput.Text = WakeWordMatcher.IsValidWakeWord(_settings.WakeWord)
             ? _settings.WakeWord.Trim()
             : UserSettings.DefaultWakeWord;
@@ -141,9 +163,13 @@ public partial class MainWindow : Window
         _speech.SpeechProgress -= Speech_SpeechProgress;
         _piperSpeech.SpeechProgress -= Speech_SpeechProgress;
         _microphoneCapture.InputLevelChanged -= MicrophoneCapture_InputLevelChanged;
+        _microphoneCapture.SelectedChannelAudioAvailable -= MicrophoneCapture_SelectedChannelAudioAvailable;
+        StopSileroVadProcessing();
         _windowCancellation.Cancel();
         _windowCancellation.Dispose();
         _microphoneCapture.Dispose();
+        _sileroVad.Dispose();
+        _voiceTriggerDetector.Dispose();
         _ollama.Dispose();
         _lmStudio.Dispose();
         base.OnClosed(e);
@@ -343,6 +369,7 @@ public partial class MainWindow : Window
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         await RefreshModelsAsync();
+        await EnsureSileroVadModelAsync();
         await EnsureWhisperModelAsync();
     }
 
@@ -462,6 +489,16 @@ public partial class MainWindow : Window
             0 => "CPU only",
             _ => $"{layers} layers"
         };
+    }
+
+    private void WakeWordSensitivitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        WakeWordSensitivityValueText.Text = $"{e.NewValue:0.00} (lower = more sensitive)";
+    }
+
+    private void StopCommandSensitivitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        StopCommandSensitivityValueText.Text = $"{e.NewValue:0.00} (lower = more sensitive)";
     }
 
     private int? GetSelectedGpuOffloadLayers()
@@ -601,6 +638,7 @@ public partial class MainWindow : Window
             _workspaceDirectory = Path.GetFullPath(dialog.FolderName);
             WorkspaceText.Text = _workspaceDirectory;
             WorkspaceText.ToolTip = _workspaceDirectory;
+            UpdateWorkspaceControls();
             StatusText.Text = _workspaceModeEnabled
                 ? $"Workspace selected. File tools are restricted to {_workspaceDirectory}."
                 : "Workspace folder saved. Turn on workspace mode to restrict file tools to it.";
@@ -611,11 +649,37 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OpenWorkspace_Click(object sender, RoutedEventArgs e)
+    {
+        var directory = GetAvailableWorkspaceDirectory(_workspaceDirectory);
+        if (directory is null)
+        {
+            StatusText.Text = "Choose an existing workspace folder first.";
+            UpdateWorkspaceControls();
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(directory)
+            {
+                UseShellExecute = true
+            });
+            StatusText.Text = $"Opened workspace folder: {directory}";
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"Couldn't open the workspace folder: {exception.Message}";
+        }
+    }
+
     private void UpdateWorkspaceControls(bool? isRecording = null)
     {
         var canChangeWorkspaceMode = !_isBusy && !(isRecording ?? _microphoneCapture.IsRecording);
         WorkspaceModeToggle.IsEnabled = canChangeWorkspaceMode;
         ChooseWorkspaceButton.IsEnabled = canChangeWorkspaceMode;
+        OpenWorkspaceButton.IsEnabled = canChangeWorkspaceMode &&
+                                        GetAvailableWorkspaceDirectory(_workspaceDirectory) is not null;
     }
 
     private static string? GetAvailableWorkspaceDirectory(string? directory)
@@ -782,7 +846,9 @@ public partial class MainWindow : Window
                     : _settings.PiperVoice,
                 WorkspaceDirectory = _workspaceDirectory,
                 WorkspaceModeEnabled = _workspaceModeEnabled,
-                WakeWord = WakeWordInput.Text.Trim()
+                WakeWord = WakeWordInput.Text.Trim(),
+                WakeWordSensitivity = WakeWordSensitivitySlider.Value,
+                StopCommandSensitivity = StopCommandSensitivitySlider.Value
             });
         }
         catch (Exception exception)
@@ -805,7 +871,7 @@ public partial class MainWindow : Window
         ChannelSelector.ItemsSource = channels;
         ChannelSelector.SelectedItem = channels.FirstOrDefault(channel => channel.ChannelNumber == previousChannel)
                                        ?? channels.FirstOrDefault();
-        ChannelSelector.IsEnabled = microphone is not null;
+        ChannelSelector.IsEnabled = microphone is { ChannelCount: > 1 };
     }
 
     private void MicrophoneCapture_InputLevelChanged(float level)
@@ -815,18 +881,184 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_handsFreeEnabled && _microphoneCapture.IsRecording &&
-            _handsFreeActivityDetector.Observe(level, DateTimeOffset.UtcNow) && _isSpeaking)
-        {
-            Interlocked.Exchange(ref _handsFreeSpeechActivityDuringPlayback, 1);
-        }
-
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_microphoneCapture.IsRecording && !_isSpeaking)
             {
                 VisualizerStatusText.Text = "MICROPHONE";
                 DrawVisualizer(level / 100f);
+            }
+        }));
+    }
+
+    private void MicrophoneCapture_SelectedChannelAudioAvailable(byte[] audio)
+    {
+        var audioQueue = _sileroVadAudioQueue;
+        if (!_handsFreeEnabled || !_microphoneCapture.IsRecording || !_sileroVad.IsReady ||
+            !_voiceTriggerDetector.IsReady || audioQueue is null)
+        {
+            return;
+        }
+
+        if (!audioQueue.Writer.TryWrite(audio))
+        {
+            ReportHandsFreeAudioProcessingFailure(new InvalidOperationException(
+                "Hands-free audio processing could not keep up with microphone capture; listening was stopped to avoid losing speech."));
+        }
+    }
+
+    private void StartSileroVadProcessing()
+    {
+        StopSileroVadProcessing();
+        var audioQueue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(64)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.Wait
+        });
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_windowCancellation.Token);
+        _sileroVadAudioQueue = audioQueue;
+        _sileroVadProcessingCancellation = cancellation;
+        _microphoneCapture.SelectedChannelAudioAvailable += MicrophoneCapture_SelectedChannelAudioAvailable;
+        _ = Task.Run(() => ProcessSileroVadAudioAsync(audioQueue.Reader, cancellation.Token));
+    }
+
+    private void StopSileroVadProcessing()
+    {
+        var audioQueue = _sileroVadAudioQueue;
+        _sileroVadAudioQueue = null;
+        _microphoneCapture.SelectedChannelAudioAvailable -= MicrophoneCapture_SelectedChannelAudioAvailable;
+        audioQueue?.Writer.TryComplete();
+        var cancellation = _sileroVadProcessingCancellation;
+        _sileroVadProcessingCancellation = null;
+        if (cancellation is not null)
+        {
+            cancellation.Cancel();
+            cancellation.Dispose();
+        }
+
+        _sileroVad.ResetStream();
+        _voiceTriggerDetector.ResetStream();
+    }
+
+    private void EnsureHandsFreeAudioProcessingStarted()
+    {
+        if (_handsFreeEnabled && _sileroVadAudioQueue is null)
+        {
+            StartSileroVadProcessing();
+        }
+    }
+
+    private async Task ProcessSileroVadAudioAsync(ChannelReader<byte[]> audioReader, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var audio in audioReader.ReadAllAsync(cancellationToken))
+            {
+                if (!_handsFreeEnabled || !_microphoneCapture.IsRecording)
+                {
+                    continue;
+                }
+
+                var observedAt = DateTimeOffset.UtcNow;
+                foreach (var trigger in _voiceTriggerDetector.ProcessPcm16(audio))
+                {
+                    if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        _ = Dispatcher.BeginInvoke(new Action(() => HandleVoiceTrigger(trigger)));
+                    }
+                }
+
+                foreach (var probability in _sileroVad.ProcessPcm16(audio))
+                {
+                    if (_handsFreeActivityDetector.ObserveSpeechProbability(probability, observedAt) && _isSpeaking)
+                    {
+                        Interlocked.Exchange(ref _handsFreeSpeechActivityDuringPlayback, 1);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            ReportHandsFreeAudioProcessingFailure(exception);
+        }
+    }
+
+    private void HandleVoiceTrigger(VoiceTrigger trigger)
+    {
+        if (!_handsFreeEnabled || !_microphoneCapture.IsRecording)
+        {
+            return;
+        }
+
+        if (trigger == VoiceTrigger.StopTalking)
+        {
+            _handsFreeWakeWordActivated = false;
+            _handsFreeWakeWordExpiresAt = default;
+            if (_isSpeaking && _speechCancellation is not null)
+            {
+                StatusText.Text = "Stop command detected. Stopping the spoken reply…";
+                _speechCancellation.Cancel();
+            }
+            else if (!_isBusy)
+            {
+                StatusText.Text = GetHandsFreeListeningStatus();
+            }
+
+            return;
+        }
+
+        ListeningEarconService.PlayWakeWordDetected();
+        _handsFreeWakeWordActivated = true;
+        _handsFreeWakeWordExpiresAt = DateTimeOffset.UtcNow.AddSeconds(WakeWordActivationTimeoutSeconds);
+        if (_isSpeaking)
+        {
+            StatusText.Text = "Wake word detected. Stopping the reply and listening…";
+            _speechCancellation?.Cancel();
+        }
+        else if (!_isBusy)
+        {
+            StatusText.Text = GetHandsFreeListeningStatus();
+        }
+    }
+
+    private void ReportHandsFreeAudioProcessingFailure(Exception exception)
+    {
+        if (Interlocked.Exchange(ref _handsFreeAudioFailurePosted, 1) != 0)
+        {
+            return;
+        }
+
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            Interlocked.Exchange(ref _handsFreeAudioFailurePosted, 0);
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                if (!_handsFreeEnabled)
+                {
+                    return;
+                }
+
+                _handsFreeEnabled = false;
+                HandsFreeButton.IsChecked = false;
+                _handsFreeTimer.Stop();
+                _handsFreeActivityDetector.Reset();
+                StopSileroVadProcessing();
+                UpdateHandsFreeButtonState();
+                StatusText.Text = $"Hands-free audio processing failed and listening was stopped: {exception.Message}";
+                _ = StopHandsFreeCaptureAsync();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _handsFreeAudioFailurePosted, 0);
             }
         }));
     }
@@ -858,10 +1090,59 @@ public partial class MainWindow : Window
         }
 
         _handsFreeActivityDetector.Reset();
-        StatusText.Text = _isSpeaking
-            ? "Checking the wake word in captured speech…"
-            : "Speech detected. Transcribing with Whisper…";
-        await ProcessHandsFreeUtteranceAsync(_isSpeaking);
+        if (!_handsFreeWakeWordActivated)
+        {
+            if (_isSpeaking)
+            {
+                await CheckStopCommandDuringPlaybackAsync();
+            }
+            else
+            {
+                _microphoneCapture.RetainRecentRecordingAudio(TimeSpan.FromMilliseconds(500));
+            }
+
+            return;
+        }
+
+        StatusText.Text = "Wake word detected. Transcribing your request with Whisper…";
+        await ProcessHandsFreeUtteranceAsync();
+    }
+
+    private async Task CheckStopCommandDuringPlaybackAsync()
+    {
+        _isProcessingHandsFreeUtterance = true;
+        try
+        {
+            StatusText.Text = "Checking for a stop command…";
+            var audio = _microphoneCapture.CaptureRecordingSegment();
+            var recognizedText = await Task.Run(
+                () => _whisper.TranscribeAsync(audio, _windowCancellation.Token),
+                _windowCancellation.Token);
+            if (WakeWordMatcher.IsStopPlaybackCommand(recognizedText, WakeWordInput.Text))
+            {
+                _handsFreeWakeWordActivated = false;
+                _speechCancellation?.Cancel();
+                StatusText.Text = "Stop command recognized. Stopping the spoken reply…";
+            }
+            else if (_isSpeaking)
+            {
+                StatusText.Text = "Reply is speaking. Say ‘stop talking’ or ‘stop speaking’ to interrupt.";
+            }
+        }
+        catch (OperationCanceledException) when (_windowCancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!_windowCancellation.IsCancellationRequested && _isSpeaking)
+            {
+                StatusText.Text = $"Couldn't check the stop command: {exception.Message}";
+            }
+        }
+        finally
+        {
+            _isProcessingHandsFreeUtterance = false;
+        }
     }
 
     private void Speech_SpeechProgress()
@@ -942,6 +1223,67 @@ public partial class MainWindow : Window
         finally
         {
             UpdateRecordingButtonState();
+        }
+    }
+
+    private async Task EnsureSileroVadModelAsync()
+    {
+        if (_sileroVad.IsReady)
+        {
+            return;
+        }
+
+        StatusText.Text = File.Exists(_sileroVad.ModelPath)
+            ? "Preparing the local Silero VAD model…"
+            : $"Downloading Silero VAD {SileroVadService.ModelVersion}…";
+        try
+        {
+            await _sileroVad.EnsureModelReadyAsync(_windowCancellation.Token);
+            if (!_windowCancellation.IsCancellationRequested)
+            {
+                StatusText.Text = "Silero VAD is ready for hands-free listening.";
+            }
+        }
+        catch (OperationCanceledException) when (_windowCancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"Couldn't prepare Silero VAD: {exception.Message} Hands-free mode is unavailable until it can be downloaded.";
+        }
+    }
+
+    private async Task EnsureVoiceTriggerDetectorAsync(
+        string wakeWord,
+        float wakeWordThreshold,
+        float stopCommandThreshold)
+    {
+        if (_voiceTriggerDetector.IsReadyForWakeWord(wakeWord, wakeWordThreshold, stopCommandThreshold))
+        {
+            return;
+        }
+
+        StatusText.Text = Directory.Exists(_voiceTriggerDetector.ModelDirectory)
+            ? "Preparing the local voice trigger detector…"
+            : $"Downloading the English voice trigger detector {VoiceTriggerDetectorService.ModelVersion}…";
+        try
+        {
+            await _voiceTriggerDetector.EnsureReadyAsync(
+                wakeWord,
+                _windowCancellation.Token,
+                wakeWordThreshold,
+                stopCommandThreshold);
+            if (!_windowCancellation.IsCancellationRequested)
+            {
+                StatusText.Text = "Local voice trigger detector is ready for hands-free listening.";
+            }
+        }
+        catch (OperationCanceledException) when (_windowCancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"Couldn't prepare the local voice trigger detector: {exception.Message} Hands-free mode is unavailable until it can be prepared.";
         }
     }
 
@@ -1028,10 +1370,11 @@ public partial class MainWindow : Window
         if (HandsFreeButton.IsChecked != true)
         {
             _handsFreeEnabled = false;
+            PlayListeningEarcon(isListening: false);
             _handsFreeWakeWordActivated = false;
-            _pendingHandsFreeCommand = null;
             _handsFreeTimer.Stop();
             _handsFreeActivityDetector.Reset();
+            StopSileroVadProcessing();
             if (!_isSpeaking && _microphoneCapture.IsRecording)
             {
                 await StopHandsFreeCaptureAsync();
@@ -1057,6 +1400,51 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!_sileroVad.IsReady)
+        {
+            HandsFreeButton.IsChecked = false;
+            SetBusyState(true);
+            try
+            {
+                await EnsureSileroVadModelAsync();
+            }
+            finally
+            {
+                SetBusyState(false);
+            }
+
+            if (!_sileroVad.IsReady || _windowCancellation.IsCancellationRequested)
+            {
+                return;
+            }
+
+            HandsFreeButton.IsChecked = true;
+        }
+
+        var wakeWordThreshold = (float)WakeWordSensitivitySlider.Value;
+        var stopCommandThreshold = (float)StopCommandSensitivitySlider.Value;
+        if (!_voiceTriggerDetector.IsReadyForWakeWord(WakeWordInput.Text, wakeWordThreshold, stopCommandThreshold))
+        {
+            HandsFreeButton.IsChecked = false;
+            SetBusyState(true);
+            try
+            {
+                await EnsureVoiceTriggerDetectorAsync(WakeWordInput.Text, wakeWordThreshold, stopCommandThreshold);
+            }
+            finally
+            {
+                SetBusyState(false);
+            }
+
+            if (!_voiceTriggerDetector.IsReadyForWakeWord(WakeWordInput.Text, wakeWordThreshold, stopCommandThreshold) ||
+                _windowCancellation.IsCancellationRequested)
+            {
+                return;
+            }
+
+            HandsFreeButton.IsChecked = true;
+        }
+
         if (_isBusy && !_handsFreeEnabled)
         {
             HandsFreeButton.IsChecked = false;
@@ -1066,15 +1454,18 @@ public partial class MainWindow : Window
         _handsFreeEnabled = true;
         _handsFreeWakeWordActivated = false;
         _handsFreeActivityDetector.Reset();
+        StartSileroVadProcessing();
         if (!_microphoneCapture.IsRecording && !TryStartMicrophoneCapture())
         {
             _handsFreeEnabled = false;
             HandsFreeButton.IsChecked = false;
+            StopSileroVadProcessing();
             UpdateHandsFreeButtonState();
             return;
         }
 
         _handsFreeTimer.Start();
+        PlayListeningEarcon(isListening: true);
         StatusText.Text = GetHandsFreeListeningStatus();
         UpdateHandsFreeButtonState();
     }
@@ -1107,9 +1498,17 @@ public partial class MainWindow : Window
 
         try
         {
+            _sileroVad.ResetStream();
+            _voiceTriggerDetector.ResetStream();
             _handsFreeActivityDetector.Reset();
             _microphoneCapture.StartRecording(microphone.DeviceNumber, channel.ChannelNumber);
+            EnsureHandsFreeAudioProcessingStarted();
             SetRecordingState(true);
+            if (!_handsFreeEnabled)
+            {
+                PlayListeningEarcon(isListening: true);
+            }
+
             VisualizerStatusText.Text = "MICROPHONE";
             StatusText.Text = _handsFreeEnabled
                 ? GetHandsFreeListeningStatus()
@@ -1124,12 +1523,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private static void PlayListeningEarcon(bool isListening)
+    {
+        ListeningEarconService.Play(isListening);
+    }
+
     private async Task StopRecordingAsync(bool requireWakeWord = false)
     {
         SetBusyState(true);
         try
         {
             var audio = await _microphoneCapture.StopRecordingAsync();
+            if (!requireWakeWord)
+            {
+                PlayListeningEarcon(isListening: false);
+            }
+
             SetRecordingState(false);
             ResetVisualizer();
             StatusText.Text = "Transcribing locally with Whisper…";
@@ -1183,7 +1592,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ProcessHandsFreeUtteranceAsync(bool checkingForInterruption = false)
+    private async Task ProcessHandsFreeUtteranceAsync()
     {
         _isProcessingHandsFreeUtterance = true;
         var wasBusy = _isBusy;
@@ -1201,78 +1610,29 @@ public partial class MainWindow : Window
                 _windowCancellation.Token);
             _isProcessingHandsFreeUtterance = false;
 
-            if (checkingForInterruption)
-            {
-                var now = DateTimeOffset.UtcNow;
-                if (_handsFreeWakeWordActivated && now >= _handsFreeWakeWordExpiresAt)
-                {
-                    _handsFreeWakeWordActivated = false;
-                }
-
-                var hasInterruptionCommand = WakeWordMatcher.TryExtractInterruptionCommand(
-                    recognizedText,
-                    WakeWordInput.Text,
-                    _handsFreeWakeWordActivated,
-                    _handsFreeWakeWordExpiresAt,
-                    now,
-                    out var interruptionCommand);
-                if (WakeWordMatcher.IsStopTalkingCommand(recognizedText) ||
-                    (hasInterruptionCommand && WakeWordMatcher.IsStopTalkingCommand(interruptionCommand)))
-                {
-                    _handsFreeWakeWordActivated = false;
-                    if (_isSpeaking && _speechCancellation is not null)
-                    {
-                        StatusText.Text = "Stopping the spoken reply by voice command…";
-                        _speechCancellation.Cancel();
-                    }
-                }
-                else if (hasInterruptionCommand)
-                {
-                    _handsFreeWakeWordActivated = false;
-                    if (string.IsNullOrWhiteSpace(interruptionCommand))
-                    {
-                        _handsFreeWakeWordActivated = true;
-                        _handsFreeWakeWordExpiresAt = now.AddSeconds(WakeWordActivationTimeoutSeconds);
-                        shouldRestoreListeningStatus = true;
-                    }
-                    else
-                    {
-                        _pendingHandsFreeCommand = interruptionCommand;
-                        StatusText.Text = "Wake word recognized. Stopping the spoken reply…";
-                    }
-
-                    _speechCancellation?.Cancel();
-                }
-            }
-            else if (_handsFreeWakeWordActivated)
+            if (_handsFreeWakeWordActivated)
             {
                 _handsFreeWakeWordActivated = false;
-                MessageInput.Text = recognizedText;
-                await SendMessageAsync(recognizedText);
-                shouldRestoreListeningStatus = true;
-            }
-            else if (WakeWordMatcher.TryExtractCommand(recognizedText, WakeWordInput.Text, out var command))
-            {
-                if (string.IsNullOrWhiteSpace(command))
+                var hasWakeWordPrefix = WakeWordMatcher.TryExtractCommand(recognizedText, WakeWordInput.Text, out var command);
+                if (hasWakeWordPrefix && string.IsNullOrWhiteSpace(command))
                 {
+                    var now = DateTimeOffset.UtcNow;
                     _handsFreeWakeWordActivated = true;
-                    _handsFreeWakeWordExpiresAt = DateTimeOffset.UtcNow
-                        .AddSeconds(WakeWordActivationTimeoutSeconds);
-                    StatusText.Text = GetHandsFreeListeningStatus();
+                    _handsFreeWakeWordExpiresAt = now.AddSeconds(WakeWordActivationTimeoutSeconds);
                     shouldRestoreListeningStatus = true;
                 }
                 else
                 {
-                    MessageInput.Text = command;
-                    await SendMessageAsync(command);
+                    var request = hasWakeWordPrefix ? command : recognizedText.Trim();
+                    if (request.Length > 0)
+                    {
+                        MessageInput.Text = request;
+                        await SendMessageAsync(request);
+                    }
+
                     shouldRestoreListeningStatus = true;
                 }
             }
-            else
-            {
-                StatusText.Text = $"Wake word not heard in ‘{recognizedText}’. Say ‘{WakeWordInput.Text.Trim()}’ to wake.";
-            }
-
         }
         catch (Exception exception)
         {
@@ -1292,28 +1652,7 @@ public partial class MainWindow : Window
                 StatusText.Text = GetHandsFreeListeningStatus();
             }
 
-            if (_pendingHandsFreeCommand is not null && !_isBusy && !_isSpeaking)
-            {
-                await SendPendingHandsFreeCommandAsync();
-            }
         }
-    }
-
-    private async Task SendPendingHandsFreeCommandAsync()
-    {
-        if (_pendingHandsFreeCommand is not { } command)
-        {
-            return;
-        }
-
-        _pendingHandsFreeCommand = null;
-        if (!_handsFreeEnabled || _windowCancellation.IsCancellationRequested)
-        {
-            return;
-        }
-
-        MessageInput.Text = command;
-        await SendMessageAsync(command);
     }
 
     private async Task StopHandsFreeCaptureAsync()
@@ -1333,6 +1672,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            StopSileroVadProcessing();
             SetRecordingState(false);
             _handsFreeActivityDetector.Reset();
         }
@@ -1463,7 +1803,6 @@ public partial class MainWindow : Window
         finally
         {
             SetBusyState(false);
-            await SendPendingHandsFreeCommandAsync();
         }
     }
 
@@ -1505,17 +1844,32 @@ public partial class MainWindow : Window
         var assistantEntry = new ConversationEntry("assistant", assistantPrefix, string.Empty);
         entries.Add(assistantEntry);
         ConversationScroll.ScrollToEnd();
+        Interlocked.Exchange(ref _toolsUsedThisTurn, 0);
+        Volatile.Write(ref _activeToolName, null);
         SetBusyState(true);
         StatusText.Text = $"Asking {provider}…";
+        SetAssistantActivity("Thinking…");
+        var speakProgressUpdates = _handsFreeEnabled;
+        long lastAssistantActivityTicks = Environment.TickCount64;
+        var hasReceivedModelContent = false;
+        var isAwaitingApproval = 0;
         var speechBuffer = new IncrementalSpeechBuffer();
-        var speechChannel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
+        var speechChannel = Channel.CreateUnbounded<(string Text, bool IsProgressUpdate)>(new UnboundedChannelOptions
         {
-            SingleReader = true,
-            SingleWriter = true
+            SingleReader = true
         });
         using var speechCancellation = new CancellationTokenSource();
+        using var progressCancellation = new CancellationTokenSource();
         _speechCancellation = speechCancellation;
         var speechTask = SpeakReplyStreamAsync(speechChannel.Reader, speechCancellation);
+        var progressTask = MonitorAssistantProgressAsync(
+            () => Interlocked.Read(ref lastAssistantActivityTicks),
+            () => Volatile.Read(ref hasReceivedModelContent),
+            () => Volatile.Read(ref isAwaitingApproval) == 1,
+            speechChannel.Writer,
+            speakProgressUpdates,
+            speechCancellation.Token,
+            progressCancellation.Token);
         try
         {
             var conversation = _agentConversations[_activeAgent.Kind];
@@ -1526,9 +1880,20 @@ public partial class MainWindow : Window
                 : "Workspace mode is off. File tools may use any file paths accessible to the current Windows user; ask before overwriting an existing file unless the user requested the change.";
             Action<string> onContentReceived = content =>
             {
+                Interlocked.Exchange(ref lastAssistantActivityTicks, Environment.TickCount64);
+                if (!string.IsNullOrEmpty(content))
+                {
+                    Volatile.Write(ref hasReceivedModelContent, true);
+                }
+
                 void UpdateEntry()
                 {
                     assistantEntry.UpdateAssistantReply($"{assistantPrefix}{content}", content);
+                    if (!string.IsNullOrEmpty(content))
+                    {
+                        SetAssistantActivity("Generating response…");
+                    }
+
                     ConversationScroll.ScrollToEnd();
                 }
 
@@ -1545,24 +1910,50 @@ public partial class MainWindow : Window
                 {
                     if (!speechCancellation.IsCancellationRequested)
                     {
-                        speechChannel.Writer.TryWrite(chunk);
+                        speechChannel.Writer.TryWrite((chunk, false));
                     }
+                }
+            };
+            Func<OllamaToolCall, CancellationToken, Task<string>> executeToolAsync = async (call, token) =>
+            {
+                Interlocked.Exchange(ref lastAssistantActivityTicks, Environment.TickCount64);
+                Volatile.Write(ref _activeToolName, call.Name);
+                SetAssistantActivity($"Using {call.Name.Replace('_', ' ')}…");
+                try
+                {
+                    return await RunAgentToolAsync(call, token, waitingForApproval =>
+                    {
+                        Volatile.Write(ref isAwaitingApproval, waitingForApproval ? 1 : 0);
+                        Interlocked.Exchange(ref lastAssistantActivityTicks, Environment.TickCount64);
+                        SetAssistantActivity(waitingForApproval
+                            ? "Waiting for your approval…"
+                            : "Continuing the response…");
+                    });
+                }
+                finally
+                {
+                    Volatile.Write(ref _activeToolName, null);
+                    Interlocked.Exchange(ref lastAssistantActivityTicks, Environment.TickCount64);
+                    SetAssistantActivity("Thinking…");
                 }
             };
             var systemPrompt = $"{_activeAgent.SystemPrompt} {workspaceInstructions}";
             var toolDefinitions = _agentTools.GetAllToolDefinitions();
             var result = IsLmStudioSelected
                 ? await _lmStudio.GetAgentReplyAsync(
-                    conversation, messageForModel, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
+                    conversation, messageForModel, model, systemPrompt, toolDefinitions, executeToolAsync,
                     _windowCancellation.Token, onContentReceived, images)
                 : await _ollama.GetAgentReplyAsync(
-                    conversation, messageForModel, model, systemPrompt, toolDefinitions, RunAgentToolAsync,
+                    conversation, messageForModel, model, systemPrompt, toolDefinitions, executeToolAsync,
                     _windowCancellation.Token, onContentReceived, GetSelectedGpuOffloadLayers(), images);
+            progressCancellation.Cancel();
+            await progressTask;
             var reply = result.Content;
             var tokensPerSecondText = result.TokensPerSecond is { } tokensPerSecond
                 ? $"Tokens per second: {tokensPerSecond:F1} tokens/sec"
                 : "Tokens per second: unavailable";
             assistantEntry.UpdateAssistantReply($"{assistantPrefix}{reply}", reply, tokensPerSecondText);
+            SetAssistantActivity("Preparing the spoken response…");
             conversation.Add(new ChatMessage("user", messageForModel) { Images = images });
             conversation.Add(new ChatMessage("assistant", reply));
             ConversationScroll.ScrollToEnd();
@@ -1573,7 +1964,7 @@ public partial class MainWindow : Window
             {
                 foreach (var chunk in speechBuffer.Complete(reply))
                 {
-                    speechChannel.Writer.TryWrite(chunk);
+                    speechChannel.Writer.TryWrite((chunk, false));
                 }
             }
 
@@ -1585,6 +1976,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            progressCancellation.Cancel();
+            await progressTask;
             speechChannel.Writer.TryComplete();
             await speechTask;
             if (!_windowCancellation.IsCancellationRequested)
@@ -1606,6 +1999,8 @@ public partial class MainWindow : Window
         }
         finally
         {
+            progressCancellation.Cancel();
+            await progressTask;
             speechChannel.Writer.TryComplete();
             if (!speechTask.IsCompleted)
             {
@@ -1620,13 +2015,16 @@ public partial class MainWindow : Window
 
             if (!_windowCancellation.IsCancellationRequested)
             {
+                SetAssistantActivity(null);
                 SetBusyState(false);
-                await SendPendingHandsFreeCommandAsync();
             }
         }
     }
 
-    private async Task<string> RunAgentToolAsync(OllamaToolCall call, CancellationToken cancellationToken)
+    private async Task<string> RunAgentToolAsync(
+        OllamaToolCall call,
+        CancellationToken cancellationToken,
+        Action<bool>? approvalWaitChanged = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var availableTools = _agentTools.GetAllToolDefinitions();
@@ -1662,6 +2060,7 @@ public partial class MainWindow : Window
             StatusText.Text = "Review the command in the conversation, then approve it once or deny it.";
 
             bool approved;
+            approvalWaitChanged?.Invoke(true);
             try
             {
                 approved = await approvalEntry.WaitForApprovalAsync(cancellationToken);
@@ -1670,6 +2069,10 @@ public partial class MainWindow : Window
             {
                 approvalEntry.MarkApprovalCancelled();
                 throw;
+            }
+            finally
+            {
+                approvalWaitChanged?.Invoke(false);
             }
 
             if (!approved)
@@ -1680,6 +2083,8 @@ public partial class MainWindow : Window
 
         try
         {
+            Interlocked.Increment(ref _toolsUsedThisTurn);
+            SetAssistantActivity($"Running {call.Name.Replace('_', ' ')}…");
             var result = await _agentTools.ExecuteInWorkspaceModeAsync(
                 call, _workspaceDirectory, _workspaceModeEnabled, cancellationToken, applicationTarget);
             approvalEntry?.SetApprovalOutcome($"Completed: {result}");
@@ -1723,7 +2128,64 @@ public partial class MainWindow : Window
         }
 
         StatusText.Text = approved ? "Command approved once. Waiting for the result." : "Command denied; nothing was run.";
+        SetAssistantActivity(approved ? "Running the approved command…" : "Continuing the response…");
         ConversationScroll.ScrollToEnd();
+    }
+
+    private async Task MonitorAssistantProgressAsync(
+        Func<long> getLastActivityTicks,
+        Func<bool> hasReceivedContent,
+        Func<bool> isAwaitingApproval,
+        ChannelWriter<(string Text, bool IsProgressUpdate)> speechChannel,
+        bool speakProgressUpdates,
+        CancellationToken speechCancellationToken,
+        CancellationToken cancellationToken)
+    {
+        long lastProgressTicks = 0;
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (isAwaitingApproval())
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+                    continue;
+                }
+
+                var hasContent = hasReceivedContent();
+                var delayMilliseconds = lastProgressTicks == 0
+                    ? hasContent ? StreamAssistantProgressDelayMilliseconds : InitialAssistantProgressDelayMilliseconds
+                    : RepeatedAssistantProgressDelayMilliseconds;
+                var referenceTicks = Math.Max(getLastActivityTicks(), lastProgressTicks);
+                var elapsedMilliseconds = Environment.TickCount64 - referenceTicks;
+                if (elapsedMilliseconds < delayMilliseconds)
+                {
+                    var remainingMilliseconds = delayMilliseconds - elapsedMilliseconds;
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(remainingMilliseconds, 500)), cancellationToken);
+                    continue;
+                }
+
+                hasContent = hasReceivedContent();
+                if (Volatile.Read(ref _activeToolName) is null)
+                {
+                    SetAssistantActivity(hasContent ? "Still generating the response…" : "Still thinking…");
+                    if (speakProgressUpdates && _handsFreeEnabled && !hasContent && !_isSpeechChunkPlaying &&
+                        !speechCancellationToken.IsCancellationRequested)
+                    {
+                        var update = lastProgressTicks == 0
+                            ? "I'm thinking about your request."
+                            : "I'm still working on your request.";
+                        speechChannel.TryWrite((update, true));
+                    }
+                }
+
+                lastProgressTicks = Environment.TickCount64;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
     }
 
     private async Task SpeakReplyAsync(string reply)
@@ -1732,7 +2194,7 @@ public partial class MainWindow : Window
         _speechCancellation = speechCancellation;
         try
         {
-            BeginSpeechPlayback();
+            BeginSpeechPlayback("Playing reply aloud…");
             await SpeakTextAsync(reply, speechCancellation.Token);
             StatusText.Text = "Ready.";
         }
@@ -1751,26 +2213,40 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> SpeakReplyStreamAsync(ChannelReader<string> chunks,
+    private async Task<bool> SpeakReplyStreamAsync(ChannelReader<(string Text, bool IsProgressUpdate)> chunks,
         CancellationTokenSource speechCancellation)
     {
         var playbackStarted = false;
         try
         {
-            await foreach (var chunk in chunks.ReadAllAsync(speechCancellation.Token))
+            await foreach (var item in chunks.ReadAllAsync(speechCancellation.Token))
             {
+                var chunk = item.Text;
                 if (string.IsNullOrWhiteSpace(SpeechTextFormatter.FormatForSpeech(chunk)))
                 {
                     continue;
                 }
 
+                SetAssistantActivity(item.IsProgressUpdate
+                    ? "Speaking a progress update aloud…"
+                    : "Speaking response aloud…");
                 if (!playbackStarted)
                 {
-                    BeginSpeechPlayback();
+                    BeginSpeechPlayback(item.IsProgressUpdate
+                        ? "Speaking a progress update aloud…"
+                        : "Speaking response aloud…");
                     playbackStarted = true;
                 }
 
-                await SpeakTextAsync(chunk, speechCancellation.Token);
+                _isSpeechChunkPlaying = true;
+                try
+                {
+                    await SpeakTextAsync(chunk, speechCancellation.Token);
+                }
+                finally
+                {
+                    _isSpeechChunkPlaying = false;
+                }
             }
 
             if (playbackStarted)
@@ -1810,7 +2286,7 @@ public partial class MainWindow : Window
         return playbackStarted;
     }
 
-    private void BeginSpeechPlayback()
+    private void BeginSpeechPlayback(string activity)
     {
         _isSpeaking = true;
         _speechActivity = 0.65f;
@@ -1825,7 +2301,10 @@ public partial class MainWindow : Window
             TryStartMicrophoneCapture();
         }
 
-        StatusText.Text = "Speaking reply aloud…";
+        StatusText.Text = _handsFreeEnabled
+            ? "Speaking reply aloud; listening for ‘stop talking’ or ‘stop speaking’."
+            : "Speaking reply aloud…";
+        SetAssistantActivity(activity);
         VisualizerStatusText.Text = "AI SPEAKING";
         _visualizerTimer.Start();
         StopSpeakingButton.IsEnabled = true;
@@ -1856,6 +2335,8 @@ public partial class MainWindow : Window
         }
 
         StopSpeakingButton.IsEnabled = false;
+        _isSpeechChunkPlaying = false;
+        SetAssistantActivity(null);
         var hadSpeechActivity = Interlocked.Exchange(ref _handsFreeSpeechActivityDuringPlayback, 0) == 1;
         ResetVisualizer();
         if (_handsFreeEnabled)
@@ -1896,6 +2377,33 @@ public partial class MainWindow : Window
         UpdateModelControls();
         UpdateWorkspaceControls();
         UpdateAttachmentControls();
+    }
+
+    private void SetAssistantActivity(string? activity)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => SetAssistantActivity(activity));
+            return;
+        }
+
+        var hasActivity = !string.IsNullOrWhiteSpace(activity);
+        if (hasActivity && _isBusy)
+        {
+            var activeToolName = Volatile.Read(ref _activeToolName);
+            var activeToolText = activeToolName is null
+                ? string.Empty
+                : $"Current tool: {activeToolName.Replace('_', ' ')} · ";
+            activity = $"{activity} · {activeToolText}Tools used this turn: {Volatile.Read(ref _toolsUsedThisTurn)}";
+        }
+
+        AssistantActivityText.Text = activity ?? string.Empty;
+        AssistantActivityPanel.Visibility = hasActivity ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SetRecordingState(bool isRecording)
@@ -1956,14 +2464,99 @@ public partial class MainWindow : Window
     {
         HandsFreeButton.IsEnabled = _handsFreeEnabled || !_isBusy;
         HandsFreeButton.ToolTip = _handsFreeEnabled
-            ? "Turn hands-free listening off"
+            ? "Listening for the wake word and stop commands during playback; click to turn off"
             : "Listen for the configured wake word";
         WakeWordInput.IsEnabled = !_handsFreeEnabled && !_isBusy;
+        WakeWordSensitivitySlider.IsEnabled = !_handsFreeEnabled && !_isBusy;
+        StopCommandSensitivitySlider.IsEnabled = !_handsFreeEnabled && !_isBusy;
+        SetMessageInputVisibility(!_handsFreeEnabled);
+    }
+
+    private void SetMessageInputVisibility(bool isVisible)
+    {
+        if (_messageInputVisible == isVisible)
+        {
+            return;
+        }
+
+        _messageInputVisible = isVisible;
+        const double inputHeight = 68;
+        const double slideDistance = 20;
+
+        var transform = MessageInput.RenderTransform as TranslateTransform;
+        if (transform is null)
+        {
+            transform = new TranslateTransform();
+            MessageInput.RenderTransform = transform;
+        }
+
+        var wasCollapsed = MessageInput.Visibility == Visibility.Collapsed;
+        var fromHeight = wasCollapsed ? 0 : MessageInput.Height;
+        var fromOpacity = wasCollapsed ? 0 : MessageInput.Opacity;
+        var fromOffset = wasCollapsed ? slideDistance : transform.Y;
+        MessageInput.BeginAnimation(FrameworkElement.HeightProperty, null);
+        MessageInput.BeginAnimation(UIElement.OpacityProperty, null);
+        transform.BeginAnimation(TranslateTransform.YProperty, null);
+        MessageInput.Height = fromHeight;
+        MessageInput.Opacity = fromOpacity;
+        transform.Y = fromOffset;
+
+        if (!IsLoaded)
+        {
+            ApplyMessageInputVisibility(isVisible, inputHeight, transform);
+            return;
+        }
+
+        if (isVisible)
+        {
+            MessageInput.Visibility = Visibility.Visible;
+        }
+
+        var duration = TimeSpan.FromMilliseconds(240);
+        var easing = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var heightAnimation = new DoubleAnimation(fromHeight, isVisible ? inputHeight : 0, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.Stop
+        };
+        heightAnimation.Completed += (_, _) =>
+        {
+            if (_messageInputVisible != isVisible)
+            {
+                return;
+            }
+
+            MessageInput.BeginAnimation(FrameworkElement.HeightProperty, null);
+            MessageInput.BeginAnimation(UIElement.OpacityProperty, null);
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            ApplyMessageInputVisibility(isVisible, inputHeight, transform);
+        };
+
+        MessageInput.BeginAnimation(FrameworkElement.HeightProperty, heightAnimation);
+        MessageInput.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(fromOpacity, isVisible ? 1 : 0, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.Stop
+        });
+        transform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(fromOffset, isVisible ? 0 : slideDistance, duration)
+            {
+                EasingFunction = easing,
+                FillBehavior = FillBehavior.Stop
+            });
+    }
+
+    private void ApplyMessageInputVisibility(bool isVisible, double inputHeight, TranslateTransform transform)
+    {
+        MessageInput.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+        MessageInput.Height = isVisible ? inputHeight : 0;
+        MessageInput.Opacity = 1;
+        transform.Y = 0;
     }
 
     private string GetHandsFreeListeningStatus() => _handsFreeWakeWordActivated
         ? $"Wake word heard. Say your request within {WakeWordActivationTimeoutSeconds} seconds."
-        : $"Hands-free is on. Say ‘{WakeWordInput.Text.Trim()}’ to wake.";
+        : $"Hands-free is on. Say ‘{WakeWordInput.Text.Trim()}’ to wake; say ‘stop talking’ or ‘stop speaking’ during a reply.";
 
     private void UpdateMicrophoneIcon(bool? isRecording = null, bool? isHovered = null)
     {

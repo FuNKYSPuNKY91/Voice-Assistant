@@ -28,6 +28,7 @@ public sealed class MicrophoneCaptureService : IDisposable
     public bool IsRecording => _waveIn is not null;
 
     public event Action<float>? InputLevelChanged;
+    public event Action<byte[]>? SelectedChannelAudioAvailable;
 
     public void ClearRecordingBuffer()
     {
@@ -137,6 +138,12 @@ public sealed class MicrophoneCaptureService : IDisposable
                 _captureChannelCount,
                 _selectedChannelNumber);
             InputLevelChanged?.Invoke(level);
+            if (SelectedChannelAudioAvailable is { } audioAvailable)
+            {
+                var inputAudio = eventArgs.Buffer.AsSpan(0, eventArgs.BytesRecorded).ToArray();
+                audioAvailable(PcmChannelExtractor.ExtractChannel(
+                    [inputAudio], _captureChannelCount, _selectedChannelNumber));
+            }
         }
         catch (Exception exception)
         {

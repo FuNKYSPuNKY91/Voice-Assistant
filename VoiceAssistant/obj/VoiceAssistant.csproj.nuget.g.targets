@@ -4,5 +4,7 @@
     <Import Project="$(NuGetPackageRoot)whisper.net.runtime.metal\1.9.1\build\Whisper.net.Runtime.Metal.targets" Condition="Exists('$(NuGetPackageRoot)whisper.net.runtime.metal\1.9.1\build\Whisper.net.Runtime.Metal.targets')" />
     <Import Project="$(NuGetPackageRoot)whisper.net.runtime\1.9.1\build\Whisper.net.Runtime.targets" Condition="Exists('$(NuGetPackageRoot)whisper.net.runtime\1.9.1\build\Whisper.net.Runtime.targets')" />
     <Import Project="$(NuGetPackageRoot)system.text.json\10.0.2\buildTransitive\net8.0\System.Text.Json.targets" Condition="Exists('$(NuGetPackageRoot)system.text.json\10.0.2\buildTransitive\net8.0\System.Text.Json.targets')" />
+    <Import Project="$(NuGetPackageRoot)microsoft.ml.onnxruntime.managed\1.32.0\build\netstandard2.0\Microsoft.ML.OnnxRuntime.Managed.targets" Condition="Exists('$(NuGetPackageRoot)microsoft.ml.onnxruntime.managed\1.32.0\build\netstandard2.0\Microsoft.ML.OnnxRuntime.Managed.targets')" />
+    <Import Project="$(NuGetPackageRoot)microsoft.ml.onnxruntime\1.32.0\build\netstandard2.1\Microsoft.ML.OnnxRuntime.targets" Condition="Exists('$(NuGetPackageRoot)microsoft.ml.onnxruntime\1.32.0\build\netstandard2.1\Microsoft.ML.OnnxRuntime.targets')" />
   </ImportGroup>
 </Project>
