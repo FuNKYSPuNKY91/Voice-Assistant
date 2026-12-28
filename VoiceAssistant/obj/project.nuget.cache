@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "+x0VylZpgeQ=",
+  "dgSpecHash": "T70OHSq1r+w=",
   "success": true,
   "projectFilePath": "C:\\Users\\David\\RiderProjects\\Voice Assistant\\VoiceAssistant\\VoiceAssistant.csproj",
   "expectedPackageFiles": [
@@ -38,10 +38,9 @@
     "C:\\Users\\David\\.nuget\\packages\\whisper.net\\1.9.1\\whisper.net.1.9.1.nupkg.sha512",
     "C:\\Users\\David\\.nuget\\packages\\whisper.net.runtime\\1.9.1\\whisper.net.runtime.1.9.1.nupkg.sha512",
     "C:\\Users\\David\\.nuget\\packages\\whisper.net.runtime.metal\\1.9.1\\whisper.net.runtime.metal.1.9.1.nupkg.sha512",
-    "C:\\Users\\David\\.nuget\\packages\\microsoft.netcore.app.ref\\9.0.23\\microsoft.netcore.app.ref.9.0.23.nupkg.sha512",
-    "C:\\Users\\David\\.nuget\\packages\\microsoft.windowsdesktop.app.ref\\9.0.23\\microsoft.windowsdesktop.app.ref.9.0.23.nupkg.sha512",
-    "C:\\Users\\David\\.nuget\\packages\\microsoft.aspnetcore.app.ref\\9.0.23\\microsoft.aspnetcore.app.ref.9.0.23.nupkg.sha512",
-    "C:\\Users\\David\\.nuget\\packages\\microsoft.netcore.app.host.win-x64\\9.0.23\\microsoft.netcore.app.host.win-x64.9.0.23.nupkg.sha512"
+    "C:\\Users\\David\\.nuget\\packages\\microsoft.netcore.app.runtime.win-x64\\9.0.23\\microsoft.netcore.app.runtime.win-x64.9.0.23.nupkg.sha512",
+    "C:\\Users\\David\\.nuget\\packages\\microsoft.windowsdesktop.app.runtime.win-x64\\9.0.23\\microsoft.windowsdesktop.app.runtime.win-x64.9.0.23.nupkg.sha512",
+    "C:\\Users\\David\\.nuget\\packages\\microsoft.aspnetcore.app.runtime.win-x64\\9.0.23\\microsoft.aspnetcore.app.runtime.win-x64.9.0.23.nupkg.sha512"
   ],
   "logs": []
 }

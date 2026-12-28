@@ -32,6 +32,8 @@ public sealed class UserSettings
 
     public string? PiperVoice { get; set; }
 
+    public string? VoiceStudioVoiceId { get; set; }
+
     public string? Agent { get; set; }
 
     public string? WorkspaceDirectory { get; set; }

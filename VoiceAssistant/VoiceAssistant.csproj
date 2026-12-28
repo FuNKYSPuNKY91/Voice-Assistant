@@ -26,5 +26,37 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Include="Assets\Piper\runtime\THIRD_PARTY_NOTICES.md">
+      <Link>Piper\runtime\THIRD_PARTY_NOTICES.md</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
+
+  <PropertyGroup>
+    <PiperRuntimePreparationDirectory>$(MSBuildProjectDirectory)\obj\PiperRuntime</PiperRuntimePreparationDirectory>
+  </PropertyGroup>
+
+  <Target Name="PrepareBundledPiperRuntime" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Build\PreparePiperRuntime.ps1&quot; -DestinationPath &quot;$(PiperRuntimePreparationDirectory)&quot;" />
+  </Target>
+
+  <Target Name="CopyBundledPiperRuntimeToBuildOutput" AfterTargets="Build">
+    <ItemGroup>
+      <PiperRuntimeFiles Include="$(PiperRuntimePreparationDirectory)\runtime\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PiperRuntimeFiles)"
+          DestinationFiles="@(PiperRuntimeFiles-&gt;'$(TargetDir)Piper\runtime\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyBundledPiperRuntimeToPublishOutput" AfterTargets="Publish">
+    <ItemGroup>
+      <PiperRuntimeFiles Include="$(PiperRuntimePreparationDirectory)\runtime\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PiperRuntimeFiles)"
+          DestinationFiles="@(PiperRuntimeFiles-&gt;'$(PublishDir)Piper\runtime\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

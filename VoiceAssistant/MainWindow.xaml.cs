@@ -22,12 +22,14 @@ public partial class MainWindow : Window
     private const int InitialAssistantProgressDelayMilliseconds = 4000;
     private const int StreamAssistantProgressDelayMilliseconds = 12000;
     private const int RepeatedAssistantProgressDelayMilliseconds = 15000;
+    private const int SettingsTransitionDurationMilliseconds = 240;
     private readonly MicrophoneCaptureService _microphoneCapture = new();
     private readonly SileroVadService _sileroVad = new();
     private readonly VoiceTriggerDetectorService _voiceTriggerDetector = new();
     private readonly WindowsSpeechService _speech = new();
     private readonly PiperSpeechService _piperSpeech;
     private readonly WhisperSpeechService _whisper = new();
+    private readonly VoiceStudioSpeechService _voiceStudio;
     private readonly OllamaChatClient _ollama = new();
     private readonly LmStudioChatClient _lmStudio = new();
     private readonly AgentToolService _agentTools = new();
@@ -47,10 +49,12 @@ public partial class MainWindow : Window
     private AgentProfile _activeAgent = AgentProfile.Default;
     private string? _workspaceDirectory;
     private CancellationTokenSource? _speechCancellation;
+    private CancellationTokenSource? _voiceRefreshCancellation;
     private CancellationTokenSource? _sileroVadProcessingCancellation;
     private Channel<byte[]>? _sileroVadAudioQueue;
     private bool _isBusy;
     private bool _isRefreshingModels;
+    private bool _isRefreshingVoices;
     private bool _isLoadingModel;
     private bool _isSpeaking;
     private bool _isSpeechChunkPlaying;
@@ -59,6 +63,9 @@ public partial class MainWindow : Window
     private bool _handsFreeWakeWordActivated;
     private bool _isProcessingHandsFreeUtterance;
     private bool _workspaceModeEnabled = true;
+    private bool _settingsExpanded = true;
+    private int _settingsTransitionVersion;
+    private DispatcherTimer? _settingsTransitionTimer;
     private int _handsFreeSpeechActivityDuringPlayback;
     private int _handsFreeAudioFailurePosted;
     private int _toolsUsedThisTurn;
@@ -68,21 +75,31 @@ public partial class MainWindow : Window
     private DateTimeOffset _handsFreeWakeWordExpiresAt;
 
     public MainWindow()
-        : this(new UserSettingsStore(), new PiperSpeechService())
+        : this(new UserSettingsStore(), new PiperSpeechService(), new VoiceStudioSpeechService())
     {
     }
 
     public MainWindow(UserSettingsStore settingsStore)
-        : this(settingsStore, new PiperSpeechService())
+        : this(settingsStore, new PiperSpeechService(), new VoiceStudioSpeechService())
     {
     }
 
     public MainWindow(UserSettingsStore settingsStore, PiperSpeechService piperSpeech)
+        : this(settingsStore, piperSpeech, new VoiceStudioSpeechService())
+    {
+    }
+
+    public MainWindow(
+        UserSettingsStore settingsStore,
+        PiperSpeechService piperSpeech,
+        VoiceStudioSpeechService voiceStudio)
     {
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(piperSpeech);
+        ArgumentNullException.ThrowIfNull(voiceStudio);
         _settingsStore = settingsStore;
         _piperSpeech = piperSpeech;
+        _voiceStudio = voiceStudio;
         InitializeComponent();
         GpuOffloadSlider.ValueChanged += GpuOffloadSlider_ValueChanged;
         WakeWordSensitivitySlider.ValueChanged += WakeWordSensitivitySlider_ValueChanged;
@@ -135,13 +152,18 @@ public partial class MainWindow : Window
         _ufoSpinTimer.Start();
         _speech.SpeechProgress += Speech_SpeechProgress;
         _piperSpeech.SpeechProgress += Speech_SpeechProgress;
+        _voiceStudio.SpeechProgress += Speech_SpeechProgress;
         _microphoneCapture.InputLevelChanged += MicrophoneCapture_InputLevelChanged;
         RefreshMicrophones();
-        SpeechEngineSelector.ItemsSource = new[] { WindowsSpeechService.EngineName, PiperSpeechService.EngineName };
-        SpeechEngineSelector.SelectedItem = string.Equals(_settings.SpeechEngine, PiperSpeechService.EngineName,
-            StringComparison.OrdinalIgnoreCase)
-            ? PiperSpeechService.EngineName
-            : WindowsSpeechService.EngineName;
+        var speechEngines = new[]
+        {
+            WindowsSpeechService.EngineName,
+            PiperSpeechService.EngineName,
+            VoiceStudioSpeechService.EngineName
+        };
+        SpeechEngineSelector.ItemsSource = speechEngines;
+        SpeechEngineSelector.SelectedItem = speechEngines.FirstOrDefault(engine =>
+            engine.Equals(_settings.SpeechEngine, StringComparison.OrdinalIgnoreCase)) ?? WindowsSpeechService.EngineName;
         RefreshVoices();
         ThemeToggle.IsChecked = _settings.IsDarkMode;
         ApplyTheme(_settings.IsDarkMode);
@@ -157,11 +179,13 @@ public partial class MainWindow : Window
     {
         SaveSettings();
         _speechCancellation?.Cancel();
+        _voiceRefreshCancellation?.Cancel();
         _visualizerTimer.Stop();
         _handsFreeTimer.Stop();
         _ufoSpinTimer.Stop();
         _speech.SpeechProgress -= Speech_SpeechProgress;
         _piperSpeech.SpeechProgress -= Speech_SpeechProgress;
+        _voiceStudio.SpeechProgress -= Speech_SpeechProgress;
         _microphoneCapture.InputLevelChanged -= MicrophoneCapture_InputLevelChanged;
         _microphoneCapture.SelectedChannelAudioAvailable -= MicrophoneCapture_SelectedChannelAudioAvailable;
         StopSileroVadProcessing();
@@ -172,6 +196,7 @@ public partial class MainWindow : Window
         _voiceTriggerDetector.Dispose();
         _ollama.Dispose();
         _lmStudio.Dispose();
+        _voiceStudio.Dispose();
         base.OnClosed(e);
     }
 
@@ -601,8 +626,63 @@ public partial class MainWindow : Window
 
     private void SettingsToggle_Click(object sender, RoutedEventArgs e)
     {
-        var isExpanded = SettingsPanel.Visibility != Visibility.Visible;
-        SettingsPanel.Visibility = isExpanded ? Visibility.Visible : Visibility.Collapsed;
+        var isExpanded = !_settingsExpanded;
+        _settingsExpanded = isExpanded;
+        var transitionVersion = ++_settingsTransitionVersion;
+        var transform = (TranslateTransform)SettingsPanel.RenderTransform;
+        var wasCollapsed = SettingsPanel.Visibility == Visibility.Collapsed;
+        var startingOpacity = wasCollapsed ? 0 : SettingsPanel.Opacity;
+        var startingOffset = wasCollapsed ? -10 : transform.Y;
+
+        if (isExpanded)
+        {
+            SettingsPanel.Visibility = Visibility.Visible;
+            SettingsPanel.IsHitTestVisible = true;
+        }
+        else
+        {
+            SettingsPanel.IsHitTestVisible = false;
+            if (SettingsPanel.IsKeyboardFocusWithin)
+            {
+                SettingsToggleButton.Focus();
+            }
+        }
+
+        var duration = new Duration(TimeSpan.FromMilliseconds(SettingsTransitionDurationMilliseconds));
+        var opacityAnimation = new DoubleAnimation(startingOpacity, isExpanded ? 1 : 0, duration)
+        {
+            EasingFunction = new CubicEase { EasingMode = isExpanded ? EasingMode.EaseOut : EasingMode.EaseIn }
+        };
+        _settingsTransitionTimer?.Stop();
+        var transitionTimer = new DispatcherTimer { Interval = duration.TimeSpan };
+        _settingsTransitionTimer = transitionTimer;
+        transitionTimer.Tick += (_, _) =>
+        {
+            transitionTimer.Stop();
+            if (transitionVersion != _settingsTransitionVersion)
+            {
+                return;
+            }
+
+            if (!isExpanded)
+            {
+                SettingsPanel.Visibility = Visibility.Collapsed;
+            }
+
+            SettingsPanel.Opacity = 1;
+            SettingsPanel.BeginAnimation(UIElement.OpacityProperty, null);
+            transform.Y = 0;
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            _settingsTransitionTimer = null;
+        };
+        transitionTimer.Start();
+        SettingsPanel.BeginAnimation(UIElement.OpacityProperty, opacityAnimation, HandoffBehavior.SnapshotAndReplace);
+        transform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(startingOffset, isExpanded ? 0 : -10, duration)
+            {
+                EasingFunction = new CubicEase { EasingMode = isExpanded ? EasingMode.EaseOut : EasingMode.EaseIn }
+            }, HandoffBehavior.SnapshotAndReplace);
+
         SettingsExpandArrow.Data = Geometry.Parse(isExpanded
             ? "M 0,0 L 10,0 L 5,6 Z"
             : "M 0,0 L 6,5 L 0,10 Z");
@@ -702,8 +782,18 @@ public partial class MainWindow : Window
     private void RefreshVoices()
     {
         var usePiper = IsPiperEngineSelected;
-        VoiceLabel.Text = usePiper ? "Piper voice" : "Microsoft voice";
+        var useVoiceStudio = IsVoiceStudioEngineSelected;
+        VoiceLabel.Text = usePiper ? "Piper voice" : useVoiceStudio ? "VoiceStudio voice" : "Microsoft voice";
         OpenPiperVoicesFolderButton.Visibility = usePiper ? Visibility.Visible : Visibility.Collapsed;
+        if (useVoiceStudio)
+        {
+            VoiceSelector.DisplayMemberPath = nameof(VoiceStudioVoice.Name);
+            VoiceSelector.ItemsSource = Array.Empty<VoiceStudioVoice>();
+            VoiceSelector.SelectedItem = null;
+            _ = RefreshVoiceStudioVoicesAsync();
+            return;
+        }
+
         try
         {
             if (usePiper)
@@ -718,7 +808,7 @@ public partial class MainWindow : Window
                     ?? voices.FirstOrDefault();
                 if (!_piperSpeech.IsAvailable)
                 {
-                    StatusText.Text = "Piper runtime not found. Install piper-tts and make piper.exe available on PATH.";
+                    StatusText.Text = "Piper runtime not found. Rebuild or publish the app to include its bundled runtime.";
                 }
                 else if (voices.Count == 0)
                 {
@@ -754,23 +844,88 @@ public partial class MainWindow : Window
 
     private bool IsPiperEngineSelected => SpeechEngineSelector.SelectedItem as string == PiperSpeechService.EngineName;
 
-    private void SpeechEngineSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private bool IsVoiceStudioEngineSelected =>
+        SpeechEngineSelector.SelectedItem as string == VoiceStudioSpeechService.EngineName;
+
+    private async void SpeechEngineSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SpeechEngineSelector.SelectedItem is not null)
+        if (SpeechEngineSelector.SelectedItem is string engine)
         {
+            _settings.SpeechEngine = engine;
             RefreshVoices();
+            if (IsLoaded && !IsVoiceStudioEngineSelected)
+            {
+                await EnsureWhisperModelAsync();
+            }
         }
     }
 
     private void VoiceSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (VoiceSelector.SelectedItem is null)
+        {
+            return;
+        }
+
         if (IsPiperEngineSelected)
         {
             _settings.PiperVoice = (VoiceSelector.SelectedItem as PiperVoiceModel)?.Name;
         }
+        else if (IsVoiceStudioEngineSelected)
+        {
+            _settings.VoiceStudioVoiceId = (VoiceSelector.SelectedItem as VoiceStudioVoice)?.Id;
+        }
         else
         {
             _settings.SpeechVoice = VoiceSelector.SelectedItem as string;
+        }
+    }
+
+    private async Task RefreshVoiceStudioVoicesAsync()
+    {
+        _voiceRefreshCancellation?.Cancel();
+        var refreshCancellation = CancellationTokenSource.CreateLinkedTokenSource(_windowCancellation.Token);
+        _voiceRefreshCancellation = refreshCancellation;
+        _isRefreshingVoices = true;
+        UpdateVoiceControls();
+        StatusText.Text = "Connecting to VoiceStudio to list voices…";
+        try
+        {
+            var voices = await _voiceStudio.GetInstalledVoicesAsync(refreshCancellation.Token);
+            if (refreshCancellation.IsCancellationRequested || !IsVoiceStudioEngineSelected)
+            {
+                return;
+            }
+
+            VoiceSelector.ItemsSource = voices;
+            VoiceSelector.SelectedItem = voices.FirstOrDefault(voice =>
+                voice.Id.Equals(_settings.VoiceStudioVoiceId, StringComparison.OrdinalIgnoreCase))
+                ?? voices.FirstOrDefault();
+            StatusText.Text = voices.Count == 0
+                ? "VoiceStudio is running, but it has no available voices. Select or install a voice in VoiceStudio, then refresh."
+                : "VoiceStudio voices are ready. Speech input and output will use its local service.";
+        }
+        catch (OperationCanceledException) when (refreshCancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!refreshCancellation.IsCancellationRequested && IsVoiceStudioEngineSelected)
+            {
+                VoiceSelector.ItemsSource = Array.Empty<VoiceStudioVoice>();
+                StatusText.Text = $"Couldn't list VoiceStudio voices: {exception.Message}";
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_voiceRefreshCancellation, refreshCancellation))
+            {
+                _voiceRefreshCancellation = null;
+                _isRefreshingVoices = false;
+                UpdateVoiceControls();
+            }
+
+            refreshCancellation.Dispose();
         }
     }
 
@@ -795,6 +950,27 @@ public partial class MainWindow : Window
     private void ThemeToggle_Changed(object sender, RoutedEventArgs e)
     {
         ApplyTheme(ThemeToggle.IsChecked == true);
+    }
+
+    private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeRestoreWindow_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        UpdateCaptionButtons();
+    }
+
+    private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e) => UpdateCaptionButtons();
+
+    private void UpdateCaptionButtons()
+    {
+        var isMaximized = WindowState == WindowState.Maximized;
+        MaximizeGlyph.Visibility = isMaximized ? Visibility.Collapsed : Visibility.Visible;
+        RestoreGlyph.Visibility = isMaximized ? Visibility.Visible : Visibility.Collapsed;
+        MaximizeRestoreWindowButton.ToolTip = isMaximized ? "Restore" : "Maximize";
+        AutomationProperties.SetName(MaximizeRestoreWindowButton, isMaximized ? "Restore window" : "Maximize window");
     }
 
     private void ApplyTheme(bool isDark)
@@ -839,11 +1015,16 @@ public partial class MainWindow : Window
                     ? ModelSelector.SelectedItem as string ?? _settings.LmStudioModel
                     : _settings.LmStudioModel,
                 GpuOffloadLayers = (int)Math.Round(GpuOffloadSlider.Value),
-                SpeechVoice = IsPiperEngineSelected ? _settings.SpeechVoice : VoiceSelector.SelectedItem as string,
+                SpeechVoice = IsPiperEngineSelected || IsVoiceStudioEngineSelected
+                    ? _settings.SpeechVoice
+                    : VoiceSelector.SelectedItem as string,
                 SpeechEngine = SpeechEngineSelector.SelectedItem as string,
                 PiperVoice = IsPiperEngineSelected
                     ? (VoiceSelector.SelectedItem as PiperVoiceModel)?.Name
                     : _settings.PiperVoice,
+                VoiceStudioVoiceId = IsVoiceStudioEngineSelected
+                    ? (VoiceSelector.SelectedItem as VoiceStudioVoice)?.Id
+                    : _settings.VoiceStudioVoiceId,
                 WorkspaceDirectory = _workspaceDirectory,
                 WorkspaceModeEnabled = _workspaceModeEnabled,
                 WakeWord = WakeWordInput.Text.Trim(),
@@ -1104,7 +1285,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        StatusText.Text = "Wake word detected. Transcribing your request with Whisper…";
+        StatusText.Text = $"Wake word detected. Transcribing with {GetSelectedSpeechEngineName()}…";
         await ProcessHandsFreeUtteranceAsync();
     }
 
@@ -1115,9 +1296,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "Checking for a stop command…";
             var audio = _microphoneCapture.CaptureRecordingSegment();
-            var recognizedText = await Task.Run(
-                () => _whisper.TranscribeAsync(audio, _windowCancellation.Token),
-                _windowCancellation.Token);
+            var recognizedText = await TranscribeAudioAsync(audio, _windowCancellation.Token);
             if (WakeWordMatcher.IsStopPlaybackCommand(recognizedText, WakeWordInput.Text))
             {
                 _handsFreeWakeWordActivated = false;
@@ -1195,6 +1374,12 @@ public partial class MainWindow : Window
 
     private async Task EnsureWhisperModelAsync()
     {
+        if (IsVoiceStudioEngineSelected)
+        {
+            UpdateRecordingButtonState();
+            return;
+        }
+
         if (_whisper.IsModelAvailable)
         {
             UpdateRecordingButtonState();
@@ -1490,7 +1675,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        if (!_whisper.IsModelAvailable)
+        if (!IsVoiceStudioEngineSelected && !_whisper.IsModelAvailable)
         {
             StatusText.Text = "The Whisper model is downloading or unavailable. Check the download status and restart the app to retry.";
             return false;
@@ -1541,10 +1726,8 @@ public partial class MainWindow : Window
 
             SetRecordingState(false);
             ResetVisualizer();
-            StatusText.Text = "Transcribing locally with Whisper…";
-            var recognizedText = await Task.Run(
-                () => _whisper.TranscribeAsync(audio, _windowCancellation.Token),
-                _windowCancellation.Token);
+            StatusText.Text = $"Transcribing with {GetSelectedSpeechEngineName()}…";
+            var recognizedText = await TranscribeAudioAsync(audio, _windowCancellation.Token);
             if (requireWakeWord)
             {
                 if (_handsFreeWakeWordActivated)
@@ -1605,9 +1788,7 @@ public partial class MainWindow : Window
         try
         {
             var audio = _microphoneCapture.CaptureRecordingSegment();
-            var recognizedText = await Task.Run(
-                () => _whisper.TranscribeAsync(audio, _windowCancellation.Token),
-                _windowCancellation.Token);
+            var recognizedText = await TranscribeAudioAsync(audio, _windowCancellation.Token);
             _isProcessingHandsFreeUtterance = false;
 
             if (_handsFreeWakeWordActivated)
@@ -2204,7 +2385,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            var engineName = IsPiperEngineSelected ? "Piper" : "Windows";
+            var engineName = GetSelectedSpeechEngineName();
             StatusText.Text = $"Reply received, but {engineName} couldn't speak it: {exception.Message}";
         }
         finally
@@ -2265,7 +2446,7 @@ public partial class MainWindow : Window
         {
             if (!_windowCancellation.IsCancellationRequested)
             {
-                var engineName = IsPiperEngineSelected ? "Piper" : "Windows";
+                var engineName = GetSelectedSpeechEngineName();
                 StatusText.Text = $"Reply is being generated, but {engineName} couldn't speak it: {exception.Message}";
             }
 
@@ -2312,7 +2493,16 @@ public partial class MainWindow : Window
 
     private async Task SpeakTextAsync(string text, CancellationToken cancellationToken)
     {
-        if (IsPiperEngineSelected)
+        if (IsVoiceStudioEngineSelected)
+        {
+            if (VoiceSelector.SelectedItem is not VoiceStudioVoice voiceStudioVoice)
+            {
+                throw new InvalidOperationException("Choose an available VoiceStudio voice before playing speech.");
+            }
+
+            await _voiceStudio.SpeakAsync(text, voiceStudioVoice, cancellationToken);
+        }
+        else if (IsPiperEngineSelected)
         {
             if (VoiceSelector.SelectedItem is not PiperVoiceModel piperVoice)
             {
@@ -2326,6 +2516,15 @@ public partial class MainWindow : Window
             await _speech.SpeakAsync(text, VoiceSelector.SelectedItem as string, cancellationToken);
         }
     }
+
+    private string GetSelectedSpeechEngineName() => IsVoiceStudioEngineSelected
+        ? VoiceStudioSpeechService.EngineName
+        : IsPiperEngineSelected ? PiperSpeechService.EngineName : WindowsSpeechService.EngineName;
+
+    private Task<string> TranscribeAudioAsync(byte[] audio, CancellationToken cancellationToken) =>
+        IsVoiceStudioEngineSelected
+            ? _voiceStudio.TranscribeAsync(audio, cancellationToken)
+            : Task.Run(() => _whisper.TranscribeAsync(audio, cancellationToken), cancellationToken);
 
     private async Task FinishSpeechPlaybackAsync(CancellationTokenSource speechCancellation)
     {
@@ -2435,7 +2634,7 @@ public partial class MainWindow : Window
         var canChangeVoice = !_isBusy && !(isRecording ?? _microphoneCapture.IsRecording);
         SpeechEngineSelector.IsEnabled = canChangeVoice;
         VoiceSelector.IsEnabled = canChangeVoice && VoiceSelector.Items.Count > 0;
-        RefreshVoicesButton.IsEnabled = canChangeVoice;
+        RefreshVoicesButton.IsEnabled = canChangeVoice && !_isRefreshingVoices;
         OpenPiperVoicesFolderButton.IsEnabled = canChangeVoice && IsPiperEngineSelected;
     }
 
@@ -2456,7 +2655,7 @@ public partial class MainWindow : Window
         UpdateMicrophoneIcon(recording);
         StartRecordingButton.ToolTip = recording ? "Stop recording" : "Start recording";
         StartRecordingButton.IsEnabled = !_isBusy && (recording ||
-            (_whisper.IsModelAvailable && MicrophoneSelector.Items.Count > 0));
+            ((IsVoiceStudioEngineSelected || _whisper.IsModelAvailable) && MicrophoneSelector.Items.Count > 0));
         UpdateHandsFreeButtonState();
     }
 

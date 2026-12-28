@@ -1,7 +1,7 @@
 {
-  "version": 4,
+  "version": 3,
   "targets": {
-    "net9.0-windows": {
+    "net9.0-windows7.0": {
       "Microsoft.Extensions.AI.Abstractions/10.2.0": {
         "type": "package",
         "dependencies": {
@@ -606,7 +606,7 @@
         }
       }
     },
-    "net9.0-windows/win-x64": {
+    "net9.0-windows7.0/win-x64": {
       "Microsoft.Extensions.AI.Abstractions/10.2.0": {
         "type": "package",
         "dependencies": {
@@ -1936,7 +1936,7 @@
     }
   },
   "projectFileDependencyGroups": {
-    "net9.0-windows": [
+    "net9.0-windows7.0": [
       "Microsoft.ML.OnnxRuntime >= 1.32.0",
       "NAudio >= 2.2.1",
       "SharpCompress >= 0.50.8",
@@ -1975,8 +1975,7 @@
         "https://api.nuget.org/v3/index.json": {}
       },
       "frameworks": {
-        "net9.0-windows": {
-          "framework": "net9.0-windows7.0",
+        "net9.0-windows7.0": {
           "targetAlias": "net9.0-windows",
           "projectReferences": {}
         }
@@ -1991,11 +1990,10 @@
         "auditLevel": "low",
         "auditMode": "direct"
       },
-      "SdkAnalysisLevel": "11.0.100"
+      "SdkAnalysisLevel": "9.0.300"
     },
     "frameworks": {
-      "net9.0-windows": {
-        "framework": "net9.0-windows7.0",
+      "net9.0-windows7.0": {
         "targetAlias": "net9.0-windows",
         "dependencies": {
           "Microsoft.ML.OnnxRuntime": {
@@ -2040,19 +2038,15 @@
         "warn": true,
         "downloadDependencies": [
           {
-            "name": "Microsoft.AspNetCore.App.Ref",
+            "name": "Microsoft.AspNetCore.App.Runtime.win-x64",
             "version": "[9.0.23, 9.0.23]"
           },
           {
-            "name": "Microsoft.NETCore.App.Host.win-x64",
+            "name": "Microsoft.NETCore.App.Runtime.win-x64",
             "version": "[9.0.23, 9.0.23]"
           },
           {
-            "name": "Microsoft.NETCore.App.Ref",
-            "version": "[9.0.23, 9.0.23]"
-          },
-          {
-            "name": "Microsoft.WindowsDesktop.App.Ref",
+            "name": "Microsoft.WindowsDesktop.App.Runtime.win-x64",
             "version": "[9.0.23, 9.0.23]"
           }
         ],
@@ -2064,7 +2058,7 @@
             "privateAssets": "none"
           }
         },
-        "runtimeIdentifierGraphPath": "C:\\Users\\David\\.dotnet\\sdk\\11.0.101/PortableRuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\9.0.321/PortableRuntimeIdentifierGraph.json"
       }
     },
     "runtimes": {

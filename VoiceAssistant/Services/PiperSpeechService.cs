@@ -11,9 +11,10 @@ public sealed class PiperSpeechService
     public const string DefaultVoiceName = "en_US-joe-medium";
 
     private readonly string? _executablePath;
+    private readonly bool _usesBundledPython;
 
     public PiperSpeechService(string? voicesDirectory = null, string? executablePath = null,
-        string? bundledVoicesDirectory = null)
+        string? bundledVoicesDirectory = null, string? bundledRuntimeDirectory = null)
     {
         VoicesDirectory = voicesDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -21,12 +22,30 @@ public sealed class PiperSpeechService
             "Piper",
             "voices");
         BundledVoicesDirectory = bundledVoicesDirectory ?? Path.Combine(AppContext.BaseDirectory, "Piper", "voices");
-        _executablePath = executablePath ?? FindExecutable(VoicesDirectory);
+        BundledRuntimeDirectory = bundledRuntimeDirectory ?? Path.Combine(AppContext.BaseDirectory, "Piper", "runtime");
+        var bundledPythonPath = Path.Combine(BundledRuntimeDirectory, "python.exe");
+        if (executablePath is not null)
+        {
+            _executablePath = executablePath;
+        }
+        else if (File.Exists(bundledPythonPath))
+        {
+            _executablePath = bundledPythonPath;
+            _usesBundledPython = true;
+        }
+        else
+        {
+            _executablePath = FindExecutable(VoicesDirectory);
+        }
     }
 
     public string VoicesDirectory { get; }
 
     public string BundledVoicesDirectory { get; }
+
+    public string BundledRuntimeDirectory { get; }
+
+    public string? RuntimeExecutablePath => _executablePath;
 
     public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
 
@@ -58,7 +77,7 @@ public sealed class PiperSpeechService
         if (!IsAvailable)
         {
             throw new InvalidOperationException(
-                "Piper was not found. Install piper-tts and make piper.exe available on PATH, then restart the app.");
+                "The bundled Piper runtime is missing. Rebuild or publish the app to include it, or install piper-tts and make piper.exe available on PATH.");
         }
 
         if (!File.Exists(voice.ModelPath) || !File.Exists(voice.ModelPath + ".json"))
@@ -88,12 +107,19 @@ public sealed class PiperSpeechService
         var startInfo = new ProcessStartInfo
         {
             FileName = _executablePath!,
+            WorkingDirectory = Path.GetDirectoryName(_executablePath!) ?? Environment.CurrentDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        if (_usesBundledPython)
+        {
+            startInfo.ArgumentList.Add("-m");
+            startInfo.ArgumentList.Add("piper_tts");
+        }
+
         startInfo.ArgumentList.Add("--model");
         startInfo.ArgumentList.Add(modelPath);
         startInfo.ArgumentList.Add("--output_file");
